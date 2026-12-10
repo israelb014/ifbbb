@@ -1,0 +1,517 @@
+{
+ "v": 1,
+ "templates": [
+  {
+   "id": "leave_home",
+   "name": "יוצא מהבית — תזכורת",
+   "desc": "כשאתה יוצא מאזור הבית מופיעה תזכורת",
+   "rule": {
+    "name": "יוצא מהבית — תזכורת",
+    "trigger": {
+     "type": "geofence",
+     "params": {
+      "event": "exit",
+      "place": "31.92624,34.8635,150,בית"
+     }
+    },
+    "conditions": {},
+    "actions": [
+     {
+      "type": "notify",
+      "params": {
+       "title": "יצאת מהבית",
+       "text": "מפתחות, ארנק, טלפון — הכל איתך?",
+       "sound": "true"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "car_waze",
+   "name": "רכב התחבר — פתח Waze",
+   "desc": "כשה־Bluetooth של הרכב מתחבר, Waze נפתח",
+   "rule": {
+    "name": "רכב התחבר — פתח Waze",
+    "trigger": {
+     "type": "bluetooth",
+     "params": {
+      "event": "connected",
+      "device": ""
+     }
+    },
+    "conditions": {},
+    "actions": [
+     {
+      "type": "open_app",
+      "params": {
+       "app": "com.waze",
+       "app_label": "Waze"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "night_dnd",
+   "name": "טעינה בלילה — נא לא להפריע",
+   "desc": "בטעינה בין 22:00 ל־06:00 עובר לנא לא להפריע",
+   "rule": {
+    "name": "טעינה בלילה — נא לא להפריע",
+    "trigger": {
+     "type": "charging",
+     "params": {
+      "event": "started"
+     }
+    },
+    "conditions": {
+     "hoursFrom": "22:00",
+     "hoursTo": "06:00"
+    },
+    "actions": [
+     {
+      "type": "dnd",
+      "params": {
+       "state": "on"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "rain_tomorrow",
+   "name": "גשם מחר — פוש ב־20:00",
+   "desc": "בודק בענן כל ערב אם צפוי גשם מחר",
+   "rule": {
+    "name": "גשם מחר — פוש ב־20:00",
+    "trigger": {
+     "type": "weather",
+     "params": {
+      "mode": "rain_tomorrow",
+      "threshold": "0",
+      "time": "20:00",
+      "place": "31.92624,34.8635,0,רמלה"
+     }
+    },
+    "conditions": {},
+    "actions": [
+     {
+      "type": "ntfy_push",
+      "params": {
+       "title": "מחר יורד גשם",
+       "text": "{{description}} · {{rain_chance}}% · {{min}}°–{{max}}°",
+       "image": "",
+       "link": ""
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "candles",
+   "name": "שעה לפני הדלקת נרות",
+   "desc": "פוש שעה לפני הדלקת נרות ברמלה",
+   "rule": {
+    "name": "שעה לפני הדלקת נרות",
+    "trigger": {
+     "type": "hebcal",
+     "params": {
+      "event": "candles",
+      "minutes": "60"
+     }
+    },
+    "conditions": {},
+    "actions": [
+     {
+      "type": "ntfy_push",
+      "params": {
+       "title": "עוד שעה הדלקת נרות",
+       "text": "הדלקת נרות ב־{{time}} · {{parasha}}",
+       "image": "",
+       "link": ""
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "epic",
+   "name": "משחקים חינם ב־Epic — חמישי 19:00",
+   "desc": "כל חמישי בערב: המשחקים שחינם השבוע, עם תמונה",
+   "rule": {
+    "name": "משחקים חינם ב־Epic — חמישי 19:00",
+    "trigger": {
+     "type": "epic_free",
+     "params": {
+      "day": "5",
+      "time": "19:00"
+     }
+    },
+    "conditions": {},
+    "actions": [
+     {
+      "type": "ntfy_push",
+      "params": {
+       "title": "חינם ב־Epic: {{title}}",
+       "text": "חינם עד {{until}}",
+       "image": "{{image}}",
+       "link": "{{link}}"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "low_battery",
+   "name": "סוללה חלשה — התראה",
+   "desc": "מתחת ל־15% מקבלים התראה",
+   "rule": {
+    "name": "סוללה חלשה — התראה",
+    "trigger": {
+     "type": "battery",
+     "params": {
+      "op": "below",
+      "level": "15"
+     }
+    },
+    "conditions": {},
+    "actions": [
+     {
+      "type": "notify",
+      "params": {
+       "title": "הסוללה ב־{{battery}}%",
+       "text": "כדאי לחבר למטען",
+       "sound": "true"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "home_wifi_ring",
+   "name": "הגעתי הביתה — צלצול רגיל",
+   "desc": "בחיבור ל־Wi-Fi של הבית מצב צלצול חוזר לרגיל",
+   "rule": {
+    "name": "הגעתי הביתה — צלצול רגיל",
+    "trigger": {
+     "type": "wifi",
+     "params": {
+      "event": "connected",
+      "ssid": ""
+     }
+    },
+    "conditions": {},
+    "actions": [
+     {
+      "type": "sound_mode",
+      "params": {
+       "mode": "normal"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "headphones_music",
+   "name": "אוזניות — עוצמת מדיה 40%",
+   "desc": "כשמחברים אוזניות העוצמה יורדת ל־40%",
+   "rule": {
+    "name": "אוזניות — עוצמת מדיה 40%",
+    "trigger": {
+     "type": "headphones",
+     "params": {
+      "event": "plugged"
+     }
+    },
+    "conditions": {},
+    "actions": [
+     {
+      "type": "volume",
+      "params": {
+       "stream": "media",
+       "level": "40"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "morning_brief",
+   "name": "בוקר טוב — הקראה",
+   "desc": "כל יום חול ב־07:00 הטלפון אומר בוקר טוב",
+   "rule": {
+    "name": "בוקר טוב — הקראה",
+    "trigger": {
+     "type": "time",
+     "params": {
+      "mode": "weekdays",
+      "time": "07:00",
+      "days": "1,2,3,4,5"
+     }
+    },
+    "conditions": {},
+    "actions": [
+     {
+      "type": "tts",
+      "params": {
+       "text": "בוקר טוב! השעה {{time}}"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "missed_call_sms",
+   "name": "שיחה שלא נענתה — תזכורת",
+   "desc": "כשמפספסים שיחה מופיעה תזכורת לחזור",
+   "rule": {
+    "name": "שיחה שלא נענתה — תזכורת",
+    "trigger": {
+     "type": "missed_call",
+     "params": {
+      "from": ""
+     }
+    },
+    "conditions": {},
+    "actions": [
+     {
+      "type": "notify",
+      "params": {
+       "title": "פספסת שיחה",
+       "text": "מ־{{caller}} ב־{{time}} — לחזור אליו?",
+       "sound": "true"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "sms_code",
+   "name": "קוד ב־SMS — העתק ללוח",
+   "desc": "הודעה שמכילה \"קוד\" מועתקת ללוח",
+   "rule": {
+    "name": "קוד ב־SMS — העתק ללוח",
+    "trigger": {
+     "type": "sms",
+     "params": {
+      "from": "",
+      "contains": "קוד"
+     }
+    },
+    "conditions": {},
+    "actions": [
+     {
+      "type": "clipboard",
+      "params": {
+       "text": "{{text}}"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "usd_low",
+   "name": "דולר מתחת ל־3.5",
+   "desc": "פוש כשהדולר יורד מתחת ל־3.50 ₪",
+   "rule": {
+    "name": "דולר מתחת ל־3.5",
+    "trigger": {
+     "type": "fx",
+     "params": {
+      "currency": "USD",
+      "op": "below",
+      "value": "3.5"
+     }
+    },
+    "conditions": {},
+    "actions": [
+     {
+      "type": "ntfy_push",
+      "params": {
+       "title": "הדולר ב־{{rate}} ₪",
+       "text": "ירד מתחת לסף שקבעת",
+       "image": "",
+       "link": ""
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "youtube_new",
+   "name": "סרטון חדש בערוץ",
+   "desc": "פוש כשעולה סרטון חדש בערוץ יוטיוב",
+   "rule": {
+    "name": "סרטון חדש בערוץ",
+    "trigger": {
+     "type": "youtube",
+     "params": {
+      "channel": "https://www.youtube.com/@GoogleDevelopers"
+     }
+    },
+    "conditions": {},
+    "actions": [
+     {
+      "type": "ntfy_push",
+      "params": {
+       "title": "{{feed}}: סרטון חדש",
+       "text": "{{title}}",
+       "image": "{{image}}",
+       "link": "{{link}}"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "gh_release",
+   "name": "גרסה חדשה של ifbbb",
+   "desc": "פוש כשיוצאת גרסה חדשה בריפו",
+   "rule": {
+    "name": "גרסה חדשה של ifbbb",
+    "trigger": {
+     "type": "github_release",
+     "params": {
+      "repo": "israelb014/ifbbb"
+     }
+    },
+    "conditions": {},
+    "actions": [
+     {
+      "type": "ntfy_push",
+      "params": {
+       "title": "גרסה חדשה: {{tag}}",
+       "text": "{{name}}",
+       "image": "",
+       "link": "{{link}}"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "button_flash",
+   "name": "כפתור — פנס",
+   "desc": "לחיצה על הכפתור מדליקה את הפנס",
+   "rule": {
+    "name": "כפתור — פנס",
+    "trigger": {
+     "type": "button",
+     "params": {}
+    },
+    "conditions": {},
+    "actions": [
+     {
+      "type": "flashlight",
+      "params": {
+       "state": "on"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "button_home",
+   "name": "כפתור — אני בדרך הביתה",
+   "desc": "לחיצה מכינה הודעת WhatsApp",
+   "rule": {
+    "name": "כפתור — אני בדרך הביתה",
+    "trigger": {
+     "type": "button",
+     "params": {}
+    },
+    "conditions": {},
+    "actions": [
+     {
+      "type": "whatsapp",
+      "params": {
+       "number": "",
+       "text": "אני בדרך הביתה, מגיע בעוד 20 דקות"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "unlock_brightness",
+   "name": "פתיחת טלפון בלילה — בהירות נמוכה",
+   "desc": "בין 23:00 ל־06:00 הבהירות יורדת ל־10%",
+   "rule": {
+    "name": "פתיחת טלפון בלילה — בהירות נמוכה",
+    "trigger": {
+     "type": "screen",
+     "params": {
+      "event": "unlocked"
+     }
+    },
+    "conditions": {
+     "hoursFrom": "23:00",
+     "hoursTo": "06:00"
+    },
+    "actions": [
+     {
+      "type": "brightness",
+      "params": {
+       "level": "10"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "havdalah",
+   "name": "מוצאי שבת — תזכורת",
+   "desc": "בהבדלה מופיע פוש שבוע טוב",
+   "rule": {
+    "name": "מוצאי שבת — תזכורת",
+    "trigger": {
+     "type": "hebcal",
+     "params": {
+      "event": "havdalah",
+      "minutes": "0"
+     }
+    },
+    "conditions": {},
+    "actions": [
+     {
+      "type": "ntfy_push",
+      "params": {
+       "title": "שבוע טוב",
+       "text": "צאת השבת ב־{{time}}",
+       "image": "",
+       "link": ""
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "price_watch",
+   "name": "מחיר ירד — פוש",
+   "desc": "מעקב מחיר באתר לפי CSS selector",
+   "rule": {
+    "name": "מחיר ירד — פוש",
+    "trigger": {
+     "type": "price_drop",
+     "params": {
+      "url": "https://example.com/product",
+      "selector": ".price",
+      "below": "100"
+     }
+    },
+    "conditions": {},
+    "actions": [
+     {
+      "type": "ntfy_push",
+      "params": {
+       "title": "המחיר ירד ל־{{price}}",
+       "text": "{{url}}",
+       "image": "",
+       "link": "{{url}}"
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

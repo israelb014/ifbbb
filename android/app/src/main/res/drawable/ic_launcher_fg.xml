@@ -1,0 +1,4 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+  <!-- bold "if" monogram -->
+  <path android:fillColor="#FFFFFF" android:pathData="M36,46h9v28h-9z M40.5,32a5.5,5.5 0 1,1 0,11a5.5,5.5 0 1,1 0,-11z M52,74V48c0,-9 5,-14 14,-14h7v8.5h-5.5c-3.2,0 -4.5,1.6 -4.5,5V48h10v8h-10v18z"/>
+</vector>
