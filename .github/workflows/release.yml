@@ -44,7 +44,7 @@ jobs:
           export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null || true
           chmod +x gradlew
-          ./gradlew --no-daemon testDebugUnitTest assembleRelease
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease || { sleep 30; ./gradlew --no-daemon --refresh-dependencies testDebugUnitTest assembleRelease; }
           mkdir -p ../out && cp app/build/outputs/apk/release/app-release.apk ../out/ifbbb.apk
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs ../out/ifbbb.apk | head -3
           rm -f "$RUNNER_TEMP/release.jks"

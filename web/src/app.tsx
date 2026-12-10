@@ -138,10 +138,12 @@ function Shell({ pair, theme, toggleTheme, onUnpair }: { pair: Pair; theme: Them
           setFresh((f) => new Set(f).add(entry.id));
         }
       } else if (m.message && !isAttachmentBody(m) && !isEncrypted(m.message) && 'Notification' in window && Notification.permission === 'granted') {
+        const opts: any = { body: m.message, icon: './icons/icon-192.png', tag: m.id, data: { click: m.click || '' }, ...(m.attachment?.url ? { image: m.attachment.url } : {}) };
+        const viaSw = () => navigator.serviceWorker?.getRegistration().then((r) => r?.showNotification(m.title || 'ifbbb', opts));
         try {
-          const n = new Notification(m.title || 'ifbbb', { body: m.message, icon: './icons/icon-192.png', tag: m.id, ...(m.attachment?.url ? { image: m.attachment.url } as any : {}) });
+          const n = new Notification(m.title || 'ifbbb', opts);
           if (m.click) n.onclick = () => window.open(m.click, '_blank');
-        } catch { /* some browsers need SW notifications */ }
+        } catch { viaSw()?.catch(() => {}); /* mobile Chrome only allows SW notifications */ }
       }
     };
     const l = new Live(pair, onMsg, setLive);

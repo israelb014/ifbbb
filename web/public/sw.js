@@ -38,3 +38,9 @@ self.addEventListener('fetch', (e) => {
     })
   );
 });
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.click) || './';
+  e.waitUntil(self.clients.openWindow(url));
+});
