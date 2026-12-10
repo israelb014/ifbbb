@@ -61,4 +61,12 @@ interface AppServices {
 
     // Service
     fun ensureServiceRunning(context: Context)
+
+    // Pickers (engine additions). Both hit PackageManager/Bluetooth: call off the main thread.
+    /** Launchable apps as (label, packageName), sorted by label. */
+    fun installedApps(): List<Pair<String, String>>
+    /** Paired Bluetooth devices as (name, address); empty if BLUETOOTH_CONNECT is not granted. */
+    fun pairedDevices(): List<Pair<String, String>>
+    /** User confirmed they added ifbbb to Samsung "Never sleeping apps" (cannot be detected). */
+    fun confirmSamsungNeverSleeping()
 }

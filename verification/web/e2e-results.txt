@@ -1,0 +1,17 @@
+PASS bad pairing code rejected הקוד פגום — העתק אותו שוב מהטלפון
+PASS pair stored in localStorage 
+PASS UI publish toast היישומון הופעל
+PASS encrypted rules envelope on ntfy decrypts {"from":"web","n":1}
+PASS rule content {"id":"066e7d9e-81e3-47c4-b429-fcd16f5c8128","name":"מזג אוויר — שלח פוש למכשירים שלי","enabled":true,"trigger":{"type":"weather","params":{"mode":"temp_above","threshold":"30","time":"20:00","place":"31.92624,34.8635,0,רמלה"}},"conditions":{"hoursFrom":"08:00","hoursTo":"22:00","weekdays":null,"wifiSsid":null,"batteryAbove":null,"cooldownMin":null},"actions":[{"type":"ntfy_push","params":{"title":"חם מחר: {{max}}","text":"קחו מים","image":"","link":""}},{"type":"notify","params":{"title":"חם מחר","text":"מקסימום {{max}}","sound":"true"}}],"createdAt":1796906928557,"updatedAt":1796906935906,"lastRunAt":null,"runCount":0}
+PASS raw ntfy body is E1 only 
+PASS large envelope became ntfy attachment "attachment.txt"
+PASS live adoption of newer rules set 3
+PASS reload reads attachment envelope via poll 
+PASS button event published + decrypts {"type":"button","id":"ebb51798-489c-4ed7-98ec-6d005db6674a","ts":1796906945090,"ruleId":"b1","from":"web"}
+PASS history shows entries 4
+PASS history filter failures 
+PASS live history via SSE 
+PASS template enable published 
+PASS theme persisted 
+PASS unpair returns to pairing screen 
+PASS no page errors (404 = cloud/*.enc not yet in repo, expected) Failed to load resource: the server responded with a status of 404 () | Failed to load resource: the server responded with a status of 404 () | Failed to load resource: the server responded with a status of 404 () | Failed to load resource: the server responded with a status of 404 ()
