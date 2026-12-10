@@ -1,7 +1,7 @@
-import { encryptJson, isEncrypted, tryDecrypt, decryptJson } from './crypto';
-import type { Pair } from './pair';
+import { isSealed, isSecure } from './crypto2';
+import type { Ctx, Pair } from './pair';
+import { EMPTY_ENV, adoptRules, openEvent, openHistoryFile, openRulesFile, sealButton, sealRules } from './proto';
 import type { ButtonRef, HistoryEntry, Rule, RulesEnvelope } from './types';
-import { fromName, uuid } from './util';
 
 export const NTFY = 'https://ntfy.sh';
 export const RAW = 'https://raw.githubusercontent.com/israelb014/ifbbb/main/cloud';
@@ -22,19 +22,19 @@ const attCache = new Map<string, Promise<string | null>>();
 /** ntfy turns bodies >4KB into an attachment ("You received a file: attachment.txt"); fetch it. */
 export function isAttachmentBody(m: NtfyMsg): boolean {
   const a = m.attachment;
-  if (isEncrypted(m.message) || !a?.url) return false;
+  if (isSecure(m.message) || !a?.url) return false;
   return a.url.startsWith(NTFY + '/file/') && (a.name === 'attachment.txt' || (m.message || '').startsWith('You received a file'));
 }
-/** Returns the E1 wire string of a message (inline or from its attachment), or null. */
+/** Returns the E2 wire string of a message (inline or from its attachment), or null. */
 export async function encBody(m: NtfyMsg): Promise<string | null> {
-  if (isEncrypted(m.message)) return m.message!.trim();
+  if (isSealed(m.message)) return m.message!.trim();
   if (!isAttachmentBody(m)) return null;
   const url = m.attachment!.url;
   let p = attCache.get(url);
   if (!p) {
     p = fetch(url, { cache: 'no-store' })
       .then((r) => (r.ok ? r.text() : null))
-      .then((t) => (t && isEncrypted(t) ? t.trim() : null))
+      .then((t) => (t && isSealed(t) ? t.trim() : null))
       .catch(() => null);
     attCache.set(url, p);
   }
@@ -52,49 +52,28 @@ async function fetchRaw(file: string): Promise<string | null> {
     const r = await fetch(`${RAW}/${file}?t=${Date.now()}`, { cache: 'no-store' });
     if (!r.ok) return null;
     const t = (await r.text()).trim();
-    return isEncrypted(t) ? t : null;
+    return isSealed(t) ? t : null;
   } catch { return null; }
-}
-
-export const EMPTY_ENV: RulesEnvelope = { v: 1, type: 'rules', ts: 0, rules: [], buttons: [] };
-
-function normEnv(e: any): RulesEnvelope | null {
-  if (!e || e.type !== 'rules' || !Array.isArray(e.rules)) return null;
-  return { v: 1, type: 'rules', ts: Number(e.ts) || 0, from: e.from, rules: e.rules.map(normRule), buttons: Array.isArray(e.buttons) ? e.buttons : [] };
-}
-
-export function normRule(r: any): Rule {
-  return {
-    id: String(r.id || uuid()), name: String(r.name || ''), enabled: r.enabled !== false,
-    trigger: { type: r.trigger?.type || '', params: { ...(r.trigger?.params || {}) } },
-    conditions: { ...(r.conditions || {}) },
-    actions: Array.isArray(r.actions) ? r.actions.map((a: any) => ({ type: a.type, params: { ...(a.params || {}) } })) : [],
-    createdAt: Number(r.createdAt) || 0, updatedAt: Number(r.updatedAt) || 0,
-    lastRunAt: r.lastRunAt ?? null, runCount: Number(r.runCount) || 0,
-  };
 }
 
 export interface RulesLoad { env: RulesEnvelope; source: 'repo' | 'ntfy' | 'none'; errors: string[] }
 
-/** Newest of cloud/rules.enc and the newest decryptable "rules" envelope on the rules topic. */
-export async function loadRules(p: Pair): Promise<RulesLoad> {
+/** Newest of cloud/rules.enc (cloud-signed) and the newest valid "rules" envelope on the rules topic. */
+export async function loadRules(ctx: Ctx): Promise<RulesLoad> {
   const errors: string[] = [];
-  const [rawRes, ntfyRes] = await Promise.allSettled([
-    fetchRaw('rules.enc').then((t) => (t ? tryDecrypt(p.k, t) : null)),
-    poll(p.r, 'all'),
-  ]);
+  const [rawRes, ntfyRes] = await Promise.allSettled([fetchRaw('rules.enc'), poll(ctx.pair.r, 'all')]);
   let best: RulesEnvelope | null = null;
   let source: RulesLoad['source'] = 'none';
-  if (rawRes.status === 'fulfilled') {
-    const e = normEnv(rawRes.value);
+  if (rawRes.status === 'fulfilled' && rawRes.value) {
+    const e = openRulesFile(ctx, rawRes.value);
     if (e) { best = e; source = 'repo'; }
   }
   if (ntfyRes.status === 'fulfilled') {
     for (const m of ntfyRes.value) {
       const body = await encBody(m);
       if (!body) continue;
-      const e = normEnv(await tryDecrypt(p.k, body));
-      if (e && (!best || e.ts > best.ts)) { best = e; source = 'ntfy'; }
+      const e = adoptRules(ctx, [body], best);
+      if (e && e !== best) { best = e; source = 'ntfy'; }
     }
   } else errors.push('ntfy');
   return { env: best || EMPTY_ENV, source, errors };
@@ -107,53 +86,28 @@ export async function publish(topic: string, body: string): Promise<string> {
   return j.id || '';
 }
 
-export async function publishRules(p: Pair, rules: Rule[], buttons: ButtonRef[]): Promise<RulesEnvelope> {
-  const env: RulesEnvelope = { v: 1, type: 'rules', ts: Date.now(), from: fromName(), rules, buttons };
-  await publish(p.r, await encryptJson(p.k, env));
+export async function publishRules(ctx: Ctx, rules: Rule[], buttons: ButtonRef[]): Promise<RulesEnvelope> {
+  const { env, wire } = sealRules(ctx, rules, buttons);
+  await publish(ctx.pair.r, wire);
   return env;
 }
 
-export async function publishButton(p: Pair, ruleId: string): Promise<void> {
-  const msg = { type: 'button', id: uuid(), ts: Date.now(), ruleId, from: fromName() };
-  await publish(p.e, await encryptJson(p.k, msg));
+export async function publishButton(ctx: Ctx, ruleId: string): Promise<void> {
+  await publish(ctx.pair.e, sealButton(ctx, ruleId));
 }
 
-/** Converts a decrypted events-topic object into a history entry (or null). */
-export function eventToEntry(o: any, fallbackTs: number): HistoryEntry | null {
-  if (!o || typeof o !== 'object') return null;
-  if (o.type === 'history' && o.entry) {
-    const e = o.entry;
-    return {
-      id: String(e.id || o.id), ts: Number(e.ts || o.ts || fallbackTs), ruleId: e.ruleId || '', ruleName: e.ruleName || '',
-      device: e.device || 'cloud', trigger: e.trigger || '', triggerLabel: e.triggerLabel || '',
-      actions: Array.isArray(e.actions) ? e.actions : [], ok: e.ok !== false, error: e.error ?? null, test: !!e.test,
-    };
-  }
-  if (o.type === 'fire') {
-    return {
-      id: String(o.id), ts: Number(o.ts || fallbackTs), ruleId: o.ruleId || '', ruleName: o.ruleName || '', device: 'cloud',
-      trigger: o.trigger || '', triggerLabel: '', actions: [], ok: true, error: null, fire: true,
-    };
-  }
-  return null;
-}
-
-export async function loadHistoryRepo(p: Pair): Promise<HistoryEntry[]> {
+export async function loadHistoryRepo(ctx: Ctx): Promise<HistoryEntry[]> {
   const t = await fetchRaw('history.enc');
-  if (!t) return [];
-  try {
-    const d = await decryptJson<{ entries: HistoryEntry[] }>(p.k, t);
-    return Array.isArray(d.entries) ? d.entries.map((e) => ({ ...e, ok: e.ok !== false, actions: e.actions || [] })) : [];
-  } catch { return []; }
+  return t ? openHistoryFile(ctx, t) : [];
 }
 
-export async function loadHistoryRecent(p: Pair): Promise<{ entries: HistoryEntry[]; lastId: string }> {
-  const msgs = await poll(p.e, '12h');
+export async function loadHistoryRecent(ctx: Ctx): Promise<{ entries: HistoryEntry[]; lastId: string }> {
+  const msgs = await poll(ctx.pair.e, '12h');
   const entries: HistoryEntry[] = [];
   for (const m of msgs) {
     const body = await encBody(m);
     if (!body) continue;
-    const e = eventToEntry(await tryDecrypt(p.k, body), m.time * 1000);
+    const e = openEvent(ctx, body, m.time * 1000);
     if (e) entries.push(e);
   }
   return { entries, lastId: msgs.length ? msgs[msgs.length - 1].id : '' };
@@ -210,4 +164,9 @@ export class Live {
       this.backoff = Math.min(this.backoff * 2, 30000);
     };
   }
+}
+
+/** Plain (non E2/S2, non attachment) ntfy message = readable push: shown as a notification only, never parsed. */
+export function isPlainPush(m: NtfyMsg): boolean {
+  return !!m.message && !isSecure(m.message) && !isAttachmentBody(m);
 }

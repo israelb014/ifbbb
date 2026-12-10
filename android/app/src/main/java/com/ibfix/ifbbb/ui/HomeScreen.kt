@@ -87,7 +87,7 @@ fun HomeScreen(nav: NavController) {
                 item(key = "upd") { UpdateBanner(u.version, progress) { services.installUpdate(it, u) } }
             }
             item(key = "stats") {
-                StatsCard(today, goal, yesterday, permHealth, permMissing, cloud.configured, cloud.connected,
+                StatsCard(today, goal, yesterday, permHealth, permMissing, cloud.configured, cloud.connected, cloud.registration,
                     onPerms = { nav.navigate(Routes.PERMS) })
             }
             val list = rules
@@ -159,7 +159,7 @@ fun LogoMark(size: androidx.compose.ui.unit.Dp) {
 }
 
 @Composable
-private fun StatsCard(today: Int, goal: Int, yesterday: Int, health: Float, missing: Int, cloudConf: Boolean, cloudConn: Boolean, onPerms: () -> Unit) {
+private fun StatsCard(today: Int, goal: Int, yesterday: Int, health: Float, missing: Int, cloudConf: Boolean, cloudConn: Boolean, cloudReg: String, onPerms: () -> Unit) {
     val c = LocalIf.current
     IfCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -183,18 +183,20 @@ private fun StatsCard(today: Int, goal: Int, yesterday: Int, health: Float, miss
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(if (yesterday > 0) "אתמול: ${runsLabel(yesterday)}" else "יעד יומי: $goal", style = T.small, color = c.muted)
                 Text(if (missing == 0) "כל ההרשאות תקינות" else "$missing הרשאות חסרות", style = T.smallBold, color = if (missing == 0) c.success else c.error)
-                CloudChip(cloudConf, cloudConn)
+                CloudChip(cloudConf, cloudConn, cloudReg)
             }
         }
     }
 }
 
 @Composable
-fun CloudChip(configured: Boolean, connected: Boolean) {
+fun CloudChip(configured: Boolean, connected: Boolean, registration: String = com.ibfix.ifbbb.Registration.REGISTERED) {
     val c = LocalIf.current
     val (txt, col) = when {
         !configured -> "ענן לא מוגדר" to c.muted
-        connected -> "ענן מחובר" to c.success
+        registration == com.ibfix.ifbbb.Registration.OTHER_DEVICE -> "מכשיר אחר רשום — אפס זיווג" to c.error
+        registration != com.ibfix.ifbbb.Registration.REGISTERED -> "ממתין לרישום" to c.warning
+        connected -> "רשום בענן" to c.success
         else -> "ענן מנותק" to c.warning
     }
     val pulse = rememberInfiniteTransition(label = "cloud")

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { HistoryEntry, Rule, RulesEnvelope } from './types';
-import { clearPair, loadPair, savePair, type Pair } from './pair';
-import { EMPTY_ENV, Live, encBody, isAttachmentBody, eventToEntry, loadHistoryRecent, loadHistoryRepo, loadRules, mergeHistory, publishButton, publishRules, normRule, type NtfyMsg } from './ntfy';
-import { isEncrypted, tryDecrypt } from './crypto';
+import { clearPair, dropOldPair, loadPair, makeCtx, savePair, OLD_CODE_ERR, type Ctx, type Pair } from './pair';
+import { Live, encBody, isPlainPush, loadHistoryRecent, loadHistoryRepo, loadRules, mergeHistory, publishButton, publishRules, type NtfyMsg } from './ntfy';
+import { EMPTY_ENV, adoptRules, openEvent } from './proto';
 import { action as actionDef, actionCat, cat, cloudTemplates, isCloudRule, summarize, trigger as triggerDef, triggerCat } from './catalog';
 import { Icon, Logo, Ring } from './icons';
 import { Builder, CLOUD_DELAY, newRule, autoName } from './builder';
@@ -21,17 +21,18 @@ function applyTheme(t: Theme) {
 
 export function App() {
   const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem(THEME_LS) as Theme) || 'dark');
+  const [hadOld] = useState<boolean>(() => dropOldPair());
   const [pair, setPair] = useState<Pair | null>(() => loadPair());
   useEffect(() => { applyTheme(theme); localStorage.setItem(THEME_LS, theme); }, [theme]);
   const toggleTheme = () => setTheme(theme === 'dark' ? 'light' : 'dark');
-  if (!pair) return <PairScreen onPaired={setPair} theme={theme} toggleTheme={toggleTheme} />;
+  if (!pair) return <PairScreen onPaired={setPair} hadOld={hadOld} theme={theme} toggleTheme={toggleTheme} />;
   return <Shell pair={pair} theme={theme} toggleTheme={toggleTheme} onUnpair={() => { clearPair(); setPair(null); }} />;
 }
 
 /* ================= pairing ================= */
-function PairScreen({ onPaired, theme, toggleTheme }: { onPaired: (p: Pair) => void; theme: Theme; toggleTheme: () => void }) {
+function PairScreen({ onPaired, hadOld, theme, toggleTheme }: { onPaired: (p: Pair) => void; hadOld: boolean; theme: Theme; toggleTheme: () => void }) {
   const [code, setCode] = useState('');
-  const [err, setErr] = useState('');
+  const [err, setErr] = useState(hadOld ? OLD_CODE_ERR : '');
   const [shake, setShake] = useState(false);
   const submit = (e?: Event) => {
     e?.preventDefault();
@@ -60,7 +61,7 @@ function PairScreen({ onPaired, theme, toggleTheme }: { onPaired: (p: Pair) => v
           <li><span class="n">2</span><span>העתק את קוד החיבור</span></li>
           <li><span class="n">3</span><span>הדבק אותו כאן</span></li>
         </ol>
-        <textarea class="input" placeholder="IFBBB1-..." value={code} spellcheck={false} autoComplete="off"
+        <textarea class="input" placeholder="IFBBB2-..." value={code} spellcheck={false} autoComplete="off"
           onInput={(e: any) => { setCode(e.currentTarget.value); setErr(''); }} aria-label="קוד חיבור" />
         <div class="pair-err">{err}</div>
         <div class="row" style={{ marginTop: '6px' }}>
@@ -68,7 +69,7 @@ function PairScreen({ onPaired, theme, toggleTheme }: { onPaired: (p: Pair) => v
           <button type="submit" class="btn primary" disabled={!code.trim()}><Icon name="device_link" size={20} />חבר</button>
         </div>
         <p class="muted" style={{ fontSize: '12.5px', lineHeight: 1.6, margin: '18px 0 0' }}>
-          <Icon name="shield" size={14} /> הקוד נשמר רק בדפדפן הזה. כל המידע מוצפן מקצה לקצה (AES-256-GCM).
+          <Icon name="shield" size={14} /> הקוד נשמר רק בדפדפן הזה. כל המידע מוצפן וחתום מקצה לקצה.
         </p>
         <div class="footer">ifbbb {VERSION}</div>
       </form>
@@ -77,7 +78,8 @@ function PairScreen({ onPaired, theme, toggleTheme }: { onPaired: (p: Pair) => v
 }
 
 /* ================= shell ================= */
-function Shell({ pair, theme, toggleTheme, onUnpair }: { pair: Pair; theme: Theme; toggleTheme: () => void; onUnpair: () => void }) {
+function Shell({ pair: pairCode, theme, toggleTheme, onUnpair }: { pair: Pair; theme: Theme; toggleTheme: () => void; onUnpair: () => void }) {
+  const pair: Ctx = useMemo(() => makeCtx(pairCode), [pairCode]);
   const [tab, setTab] = useState<Tab>(() => (location.hash.slice(1) as Tab) || 'rules');
   const [env, setEnv] = useState<RulesEnvelope>(EMPTY_ENV);
   const [loading, setLoading] = useState(true);
@@ -121,23 +123,20 @@ function Shell({ pair, theme, toggleTheme, onUnpair }: { pair: Pair; theme: Them
   useEffect(() => {
     const onMsg = async (m: NtfyMsg) => {
       const body = await encBody(m);
-      if (m.topic === pair.r) {
+      if (m.topic === pair.pair.r) {
         if (!body) return;
-        const e: any = await tryDecrypt(pair.k, body);
-        if (e?.type === 'rules' && Array.isArray(e.rules) && Number(e.ts) > envRef.current.ts) {
-          setEnv({ v: 1, type: 'rules', ts: Number(e.ts), from: e.from, rules: e.rules.map(normRule), buttons: e.buttons || [] });
-        }
+        const e = adoptRules(pair, [body], envRef.current);
+        if (e && e !== envRef.current) setEnv(e);
         return;
       }
-      if (m.topic !== pair.e) return;
+      if (m.topic !== pair.pair.e) return;
       if (body) {
-        const o = await tryDecrypt(pair.k, body);
-        const entry = eventToEntry(o, m.time * 1000);
+        const entry = openEvent(pair, body, m.time * 1000);
         if (entry) {
           setHistory((cur) => mergeHistory([entry], cur));
           setFresh((f) => new Set(f).add(entry.id));
         }
-      } else if (m.message && !isAttachmentBody(m) && !isEncrypted(m.message) && 'Notification' in window && Notification.permission === 'granted') {
+      } else if (isPlainPush(m) && 'Notification' in window && Notification.permission === 'granted') {
         const opts: any = { body: m.message, icon: './icons/icon-192.png', tag: m.id, data: { click: m.click || '' }, ...(m.attachment?.url ? { image: m.attachment.url } : {}) };
         const viaSw = () => navigator.serviceWorker?.getRegistration().then((r) => r?.showNotification(m.title || 'ifbbb', opts));
         try {
@@ -146,7 +145,7 @@ function Shell({ pair, theme, toggleTheme, onUnpair }: { pair: Pair; theme: Them
         } catch { viaSw()?.catch(() => {}); /* mobile Chrome only allows SW notifications */ }
       }
     };
-    const l = new Live(pair, onMsg, setLive);
+    const l = new Live(pair.pair, onMsg, setLive);
     l.start();
     return () => l.stop();
   }, [pair]);
@@ -360,7 +359,7 @@ function RuleCard({ r, i, stat, onEdit, onToggle, onDup, onDel }: { r: Rule; i: 
 }
 
 /* ================= buttons ================= */
-function ButtonsView({ env, loading, pair, toast }: { env: RulesEnvelope; loading: boolean; pair: Pair; toast: (t: string, k?: Toast['kind']) => void }) {
+function ButtonsView({ env, loading, pair, toast }: { env: RulesEnvelope; loading: boolean; pair: Ctx; toast: (t: string, k?: Toast['kind']) => void }) {
   const [sent, setSent] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState<string>('');
   const press = async (id: string, name: string) => {
@@ -545,7 +544,7 @@ function TemplatesView({ env, onAdd, onEdit }: { env: RulesEnvelope; onAdd: (r: 
 }
 
 /* ================= settings ================= */
-function SettingsView({ pair, theme, toggleTheme, onRefresh, onUnpair, toast }: { pair: Pair; theme: Theme; toggleTheme: () => void; onRefresh: () => void; onUnpair: () => void; toast: (t: string, k?: Toast['kind']) => void }) {
+function SettingsView({ pair, theme, toggleTheme, onRefresh, onUnpair, toast }: { pair: Ctx; theme: Theme; toggleTheme: () => void; onRefresh: () => void; onUnpair: () => void; toast: (t: string, k?: Toast['kind']) => void }) {
   const [notif, setNotif] = useState<string>(() => ('Notification' in window ? Notification.permission : 'unsupported'));
   const mask = (s: string) => (s.length > 10 ? s.slice(0, 6) + '…' + s.slice(-3) : s);
   const askNotif = async () => { try { setNotif(await Notification.requestPermission()); } catch { /* */ } };
@@ -576,7 +575,15 @@ function SettingsView({ pair, theme, toggleTheme, onRefresh, onUnpair, toast }: 
       <div class="card set">
         <div class="setrow">
           <span class="ic"><Icon name="shield" size={20} /></span>
-          <span class="tx"><b>מחובר לטלפון</b><span>הצפנה AES-256-GCM · ערוצים <span class="mono">{mask(pair.r)}</span> , <span class="mono">{mask(pair.e)}</span></span></span>
+          <span class="tx"><b>מחובר לטלפון</b><span>הצפנה וחתימה מקצה לקצה · ערוצים <span class="mono">{mask(pair.pair.r)}</span> , <span class="mono">{mask(pair.pair.e)}</span></span></span>
+        </div>
+        <div class="setrow">
+          <span class="ic"><Icon name="device_link" size={20} /></span>
+          <span class="tx"><b>{pair.pair.n}</b><span>מזהה המחשב הזה <span class="mono" dir="ltr">{pair.webKid}</span> · טלפון <span class="mono" dir="ltr">{pair.deviceKid}</span></span></span>
+        </div>
+        <div class="setrow">
+          <span class="ic"><Icon name="info" size={20} /></span>
+          <span class="tx"><b>היישומונים לא מתעדכנים?</b><span>אם הקוד בוטל בטלפון, הדבק קוד חדש</span></span>
         </div>
         <div class="setrow">
           <span class="ic" style={{ color: 'var(--err)' }}><Icon name="power" size={20} /></span>

@@ -19,6 +19,9 @@ import com.ibfix.ifbbb.data.Repo
 import com.ibfix.ifbbb.data.Rule
 import com.ibfix.ifbbb.data.RulesEnvelope
 import com.ibfix.ifbbb.data.Trigger
+import com.ibfix.ifbbb.data.WebEntry
+import com.ibfix.ifbbb.Registration
+import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,36 +55,235 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.UUID
 
-/** ntfy-based sync: events stream, rules envelope publish/adopt, history publish queue, plain pushes. */
+/**
+ * ntfy-based sync, SPEC Security v2: E2 sealed+signed messages, device identity + registration,
+ * events gated by [EventGate], rules adoption only from active webs, pairing (webs) and pairing reset.
+ */
 class Cloud(
     private val ctx: Context,
     private val repo: Repo,
     private val scope: CoroutineScope,
     private val engine: EngineServices,
 ) {
-    private val key = BuildConfig.IFBBB_KEY.trim()
     private val rulesTopic = BuildConfig.RULES_TOPIC.trim()
     private val eventsTopic = BuildConfig.EVENTS_TOPIC.trim()
-    val configured = Crypto.isValidKey(key) && rulesTopic.isNotEmpty() && eventsTopic.isNotEmpty()
+    private val cloudSign = BuildConfig.CLOUD_SIGN_PUB.trim()
+    private val cloudEnc = BuildConfig.CLOUD_ENC_PUB.trim()
+    val configured = rulesTopic.isNotEmpty() && eventsTopic.isNotEmpty() && cloudSign.length == 43 && cloudEnc.length == 43
+
+    val keys = DeviceKeys(repo)
+    private val seenStore = RoomSeenStore(repo)
 
     private val _status = MutableStateFlow(CloudStatus(configured, false, null, null))
     val status: StateFlow<CloudStatus> = _status
+
+    private val _webs = MutableStateFlow<List<WebEntry>>(emptyList())
+    val webs: StateFlow<List<WebEntry>> = _webs
+    private val websMutex = Mutex()
+    private val websLoaded = kotlinx.coroutines.CompletableDeferred<Unit>()
 
     init {
         scope.launch {
             val pub = repo.kv("last_publish_at")?.toLongOrNull()
             val ev = repo.kv("last_event_at")?.toLongOrNull()
-            _status.update { it.copy(lastPublishAt = it.lastPublishAt ?: pub, lastEventAt = it.lastEventAt ?: ev) }
+            val reg = repo.kv("reg_status")?.takeIf { it.isNotBlank() } ?: Registration.PENDING
+            _status.update { it.copy(lastPublishAt = it.lastPublishAt ?: pub, lastEventAt = it.lastEventAt ?: ev, registration = reg) }
+            _webs.value = loadWebs()
+            websLoaded.complete(Unit)
+            // v1 leftovers (E1 key era) are meaningless now.
+            if (repo.kv("v2_migrated") != "1") {
+                repo.kv("rules_sig", ""); repo.kv("rules_pending", "1"); repo.kv("v2_migrated", "1")
+            }
         }
     }
 
-    fun pairingCode(): String {
-        if (!configured) return ""
-        val json = buildJsonObject { put("k", key); put("r", rulesTopic); put("e", eventsTopic) }.toString()
-        return "IFBBB1-" + Crypto.b64urlNoPad(json)
+    private fun activeWebs() = _webs.value.filter { !it.revoked }
+    private fun trusted() = TrustedSigners(cloudSign, activeWebs().map { it.sign })
+
+    // =============== webs (connected computers) ===============
+    private suspend fun loadWebs(): List<WebEntry> = runCatching {
+        IfJson.decodeFromString(ListSerializer(WebEntry.serializer()), repo.kv("webs") ?: "[]")
+    }.getOrDefault(emptyList())
+
+    private suspend fun saveWebs(l: List<WebEntry>) {
+        repo.kv("webs", IfJson.encodeToString(ListSerializer(WebEntry.serializer()), l))
+        _webs.value = l
     }
 
-    fun encrypt(s: String) = Crypto.encrypt(s, key)
+    /** SPEC "Pairing code v2": fresh web keypair each time; only the web PUBLIC keys are kept on the phone. */
+    suspend fun createPairingCode(): String {
+        if (!configured) return ""
+        val me = keys.get()
+        val ws = Crypto2.genEd25519()
+        val we = Crypto2.genX25519()
+        val code = websMutex.withLock {
+            val list = loadWebs()
+            val name = "מחשב ${list.size + 1}"
+            saveWebs(list + WebEntry(Crypto2.kidOf(ws.pub), ws.pub, we.pub, name, System.currentTimeMillis(), false))
+            val json = buildJsonObject {
+                put("r", rulesTopic); put("e", eventsTopic); put("n", name)
+                put("ws", ws.priv); put("wsp", ws.pub); put("we", we.priv); put("wep", we.pub)
+                put("ds", me.sign.pub); put("de", me.enc.pub)
+            }.toString()
+            "IFBBB2-" + Crypto2.b64u(json.toByteArray(Charsets.UTF_8))
+        }
+        scope.launch { publishWebs(); publishRules() } // the new web becomes a recipient of the current set
+        return code
+    }
+
+    suspend fun revokeWeb(kid: String) {
+        websMutex.withLock { saveWebs(loadWebs().map { if (it.kid == kid) it.copy(revoked = true) else it }) }
+        scope.launch { publishWebs(); publishRules() }
+    }
+
+    suspend fun hasPendingWebs() = repo.kv("webs_pending") == "1"
+
+    /** `webs` (E2, signed by DEVICE, recipients cloud + device): the full list, newest ts wins. */
+    suspend fun publishWebs(): Boolean {
+        if (!configured) return false
+        val me = keys.get()
+        val list = websMutex.withLock { loadWebs() }
+        val ts = maxOf(System.currentTimeMillis(), (repo.kv("webs_ts")?.toLongOrNull() ?: 0L) + 1)
+        val obj = buildJsonObject {
+            put("type", "webs"); put("id", UUID.randomUUID().toString()); put("ts", ts)
+            put("webs", IfJson.encodeToJsonElement(ListSerializer(WebEntry.serializer()), list))
+        }
+        val ok = post(rulesTopic, Crypto2.seal(obj, me.sign, listOf(cloudEnc, me.enc.pub)))
+        if (ok) { repo.kv("webs_ts", ts.toString()); repo.kv("webs_pending", "") }
+        else { repo.kv("webs_pending", "1"); Workers.scheduleCloudRetry(ctx) }
+        return ok
+    }
+
+    // =============== registration (cloud/device.pub) ===============
+    private val regMutex = Mutex()
+    private var regJob: Job? = null
+
+    private fun devicePubUrl() =
+        "https://raw.githubusercontent.com/${BuildConfig.GITHUB_REPO}/main/cloud/device.pub?t=${System.currentTimeMillis()}"
+
+    /** Reads cloud/device.pub. Returns a Registration value, or null when it could not be checked (offline/HTTP error). */
+    private suspend fun fetchRegistration(): String? {
+        val me = keys.get()
+        return withContext(Dispatchers.IO) {
+            try {
+                Net.exec(Request.Builder().url(devicePubUrl()).header("Cache-Control", "no-cache").get().build()).use { r ->
+                    when {
+                        r.code == 404 -> Registration.PENDING
+                        !r.isSuccessful -> null
+                        else -> {
+                            val o = IfJson.parseToJsonElement(r.body?.string().orEmpty()).jsonObject
+                            val kid = o.str("kid")
+                            val signKid = o.str("sign")?.let { runCatching { Crypto2.kidOf(it) }.getOrNull() }
+                            if (kid == me.kid || signKid == me.kid) Registration.REGISTERED else Registration.OTHER_DEVICE
+                        }
+                    }
+                }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+        }
+    }
+
+    private suspend fun setRegistration(v: String) {
+        val before = _status.value.registration
+        repo.kv("reg_status", v)
+        _status.update { it.copy(registration = v) }
+        if (v == Registration.REGISTERED && before != Registration.REGISTERED) onRegistered()
+    }
+
+    /** Device became the registered device: mirror a confirmed reset, then make sure the cloud has our webs + rules. */
+    private suspend fun onRegistered() {
+        if (repo.kv("reset_pending") == "1") {
+            websMutex.withLock { saveWebs(loadWebs().map { it.copy(revoked = true) }) } // the cloud revoked all webs
+            repo.kv("reset_pending", "")
+        }
+        scope.launch {
+            if (loadWebs().isNotEmpty()) publishWebs()
+            publishRules()
+        }
+    }
+
+    suspend fun refreshRegistration(): String {
+        if (!configured) return _status.value.registration
+        fetchRegistration()?.let { setRegistration(it) }
+        return _status.value.registration
+    }
+
+    private suspend fun publishRegister(): Boolean {
+        val me = keys.get()
+        val obj = buildJsonObject {
+            put("type", "register"); put("id", UUID.randomUUID().toString()); put("ts", System.currentTimeMillis())
+            put("sign", me.sign.pub); put("enc", me.enc.pub)
+        }
+        val ok = post(rulesTopic, Crypto2.selfSigned(obj, me.sign))
+        if (ok) repo.kv("register_published_at", System.currentTimeMillis().toString())
+        return ok
+    }
+
+    /**
+     * SPEC `register`: published on first launch and on every service start until cloud/device.pub shows our kid.
+     * Keeps re-checking in the background while pending (the cloud worker runs every ~5-15 min).
+     */
+    suspend fun ensureRegistered() {
+        if (!configured) return
+        keys.get() // first launch: generate the identity
+        regMutex.withLock {
+            val reg = fetchRegistration()
+            if (reg != null) setRegistration(reg)
+            if (_status.value.registration == Registration.REGISTERED) return
+            // A different device is registered: the cloud would reject us; the user must reset pairing.
+            val last = repo.kv("register_published_at")?.toLongOrNull() ?: 0L
+            if (reg != Registration.OTHER_DEVICE && System.currentTimeMillis() - last > 60_000L) publishRegister()
+            if (regJob?.isActive != true) regJob = scope.launch { registrationLoop() }
+        }
+    }
+
+    private suspend fun registrationLoop() {
+        var i = 0
+        while (scope.isActive) {
+            delay(if (i < 10) 3 * 60_000L else 15 * 60_000L)
+            i++
+            val reg = fetchRegistration() ?: continue
+            setRegistration(reg)
+            if (reg != Registration.PENDING) return
+            val last = repo.kv("register_published_at")?.toLongOrNull() ?: 0L
+            if (System.currentTimeMillis() - last > 6 * 3600_000L) publishRegister()
+        }
+    }
+
+    // =============== pairing reset ===============
+    suspend fun deviceKid(): String = keys.get().kid
+
+    suspend fun requestReset(): Boolean {
+        if (!configured) return false
+        val me = keys.get()
+        val obj = buildJsonObject {
+            put("type", "reset_request"); put("id", UUID.randomUUID().toString()); put("ts", System.currentTimeMillis())
+            put("sign", me.sign.pub); put("enc", me.enc.pub)
+        }
+        return post(rulesTopic, Crypto2.selfSigned(obj, me.sign))
+    }
+
+    /** Accepts "abcd-efgh", "ABCDEFGH" etc.; returns "ABCD-EFGH" or null. */
+    fun normalizeResetCode(code: String): String? {
+        val c = code.uppercase().filter { it in 'A'..'Z' || it in '2'..'7' }
+        return if (c.length == 8) c.substring(0, 4) + "-" + c.substring(4) else null
+    }
+
+    suspend fun confirmReset(code: String): Boolean {
+        if (!configured) return false
+        val norm = normalizeResetCode(code) ?: return false
+        val me = keys.get()
+        val obj = buildJsonObject {
+            put("type", "reset_confirm"); put("id", UUID.randomUUID().toString()); put("ts", System.currentTimeMillis())
+            put("sign", me.sign.pub); put("enc", me.enc.pub); put("code", norm)
+        }
+        val ok = post(rulesTopic, Crypto2.selfSigned(obj, me.sign))
+        if (ok) {
+            repo.kv("reset_pending", "1")
+            // Force the transition handling (onRegistered) once device.pub shows our kid.
+            if (_status.value.registration == Registration.REGISTERED) setRegistration(Registration.PENDING)
+        }
+        return ok
+    }
 
     private suspend fun post(topic: String, body: String): Boolean = withContext(Dispatchers.IO) {
         try {
@@ -101,12 +303,15 @@ class Cloud(
     private var netRegistered = false
 
     fun start() {
-        if (!configured || streamJob?.isActive == true) return
+        if (!configured) return
+        scope.launch { runCatching { ensureRegistered() } }
+        if (streamJob?.isActive == true) return
         streamJob = scope.launch(Dispatchers.IO) { eventsLoop() }
         pollJob = scope.launch {
             while (isActive) {
                 runCatching { pollRules() }
                 flushHistory()
+                if (hasPendingWebs()) publishWebs()
                 delay(30 * 60_000L)
             }
         }
@@ -164,10 +369,6 @@ class Cloud(
         }
     }
 
-    private val seenFire = object : LinkedHashMap<String, Boolean>() {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?) = size > 300
-    }
-
     private suspend fun handleEventLine(line: String) {
         val o = IfJson.parseToJsonElement(line).jsonObject
         if (o.str("event") != "message") return
@@ -181,19 +382,54 @@ class Cloud(
         val now = System.currentTimeMillis()
         repo.kv("last_event_at", now.toString())
         _status.update { it.copy(lastEventAt = now) }
-        if (msg.startsWith(Crypto.PREFIX)) {
-            val plain = try { Crypto.decrypt(msg, key) } catch (e: Exception) { return }
-            handleEncrypted(IfJson.parseToJsonElement(plain).jsonObject)
-        } else {
-            if (isTextAttachment(att)) return // oversized body we could not fetch: never show as a plain push
-            val tags = runCatching { o["tags"]?.jsonArray?.map { it.jsonPrimitive.content } }.getOrNull().orEmpty()
-            if ("src-${engine.deviceId()}" in tags) return
-            showPlain(
-                title = o.str("title").orEmpty().ifBlank { "ifbbb" },
-                message = msg,
-                imageUrl = att?.str("url")?.takeIf { att.str("type")?.startsWith("image/") != false },
-                click = o.str("click"),
-            )
+        when (EventGate.classify(msg)) {
+            MessageClass.SEALED -> handleSealed(msg.trim())
+            MessageClass.SELF_SIGNED -> return // register/reset messages belong to the rules topic; never actions
+            MessageClass.DISPLAY_ONLY -> {
+                // Plain push: shown as a notification ONLY, never parsed for actions.
+                if (isTextAttachment(att)) return // oversized body we could not fetch: never show as a plain push
+                val tags = runCatching { o["tags"]?.jsonArray?.map { it.jsonPrimitive.content } }.getOrNull().orEmpty()
+                if ("src-${engine.deviceId()}" in tags) return
+                showPlain(
+                    title = o.str("title").orEmpty().ifBlank { "ifbbb" },
+                    message = msg,
+                    imageUrl = att?.str("url")?.takeIf { att.str("type")?.startsWith("image/") != false },
+                    click = o.str("click"),
+                )
+            }
+        }
+    }
+
+    /** Every network-originated action goes through [EventGate]; history and anything else is display-only. */
+    private suspend fun handleSealed(wire: String) {
+        val me = keys.get()
+        websLoaded.await()
+        when (val r = EventGate.accept(wire, trusted(), me.enc, seenStore, System.currentTimeMillis())) {
+            is GateResult.Rejected -> {
+                val kid = Crypto2.claimedKid(wire)
+                // Our own history messages come back on the topic: expected, not an attack.
+                if (r.reason !in QUIET_REJECTS && kid != me.kid) Log.w("ifbbb", "event rejected: ${r.reason} (kid $kid)")
+            }
+            is GateResult.Accepted -> {
+                val o = r.obj
+                when (r.type) {
+                    "fire" -> {
+                        val ruleId = o.str("ruleId").orEmpty()
+                        val trig = o.str("trigger").orEmpty()
+                        val ingredients = runCatching {
+                            IfJson.decodeFromJsonElement(MapSerializer(String.serializer(), String.serializer()), o["ingredients"]!!)
+                        }.getOrNull().orEmpty()
+                        val actions = runCatching { IfJson.decodeFromJsonElement(ListSerializer(Action.serializer()), o["actions"]!!) }
+                            .getOrNull().orEmpty()
+                        if (actions.isEmpty()) return
+                        val rule = repo.get(ruleId) ?: Rule(id = ruleId, name = o.str("ruleName").orEmpty(), trigger = Trigger(trig))
+                        scope.launch {
+                            engine.runner.run(rule, ingredients, CondMode.WIFI_BATTERY, actionsOverride = actions, triggerType = trig.ifEmpty { rule.trigger.type })
+                        }
+                    }
+                    "button" -> o.str("ruleId")?.let { id -> scope.launch { engine.fireButton(id, "web") } }
+                }
+            }
         }
     }
 
@@ -226,7 +462,7 @@ class Cloud(
     /** The real body: message, or the fetched text attachment when ntfy moved an oversized body there. */
     private suspend fun resolveBody(o: JsonObject, att: JsonObject?): String {
         val msg = o.str("message").orEmpty()
-        if (msg.startsWith(Crypto.PREFIX) || !isTextAttachment(att)) return msg
+        if (EventGate.classify(msg) != MessageClass.DISPLAY_ONLY || !isTextAttachment(att)) return msg
         val url = att?.str("url") ?: return msg
         val text = withContext(Dispatchers.IO) {
             try {
@@ -237,35 +473,6 @@ class Cloud(
             } catch (e: IOException) { null }
         }
         return text?.trim() ?: msg
-    }
-
-    private suspend fun handleEncrypted(o: JsonObject) {
-        val type = o.str("type")
-        val mid = o.str("id") ?: UUID.randomUUID().toString()
-        synchronized(seenFire) { if (seenFire.put("$type:$mid", true) != null) return }
-        val ts = o["ts"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis()
-        when (type) {
-            "fire" -> {
-                if (System.currentTimeMillis() - ts > 6 * 3600_000L) return // stale (phone was offline for hours)
-                val ruleId = o.str("ruleId").orEmpty()
-                val trig = o.str("trigger").orEmpty()
-                val ingredients = runCatching {
-                    IfJson.decodeFromJsonElement(MapSerializer(String.serializer(), String.serializer()), o["ingredients"]!!)
-                }.getOrNull().orEmpty()
-                val actions = runCatching { IfJson.decodeFromJsonElement(ListSerializer(Action.serializer()), o["actions"]!!) }
-                    .getOrNull().orEmpty()
-                val rule = repo.get(ruleId) ?: Rule(id = ruleId, name = o.str("ruleName").orEmpty(), trigger = Trigger(trig))
-                if (actions.isEmpty()) return
-                scope.launch {
-                    engine.runner.run(rule, ingredients, CondMode.WIFI_BATTERY, actionsOverride = actions, triggerType = trig.ifEmpty { rule.trigger.type })
-                }
-            }
-            "button" -> {
-                if (System.currentTimeMillis() - ts > 3600_000L) return
-                o.str("ruleId")?.let { id -> scope.launch { engine.fireButton(id, "web") } }
-            }
-            else -> {} // "history" and unknown types are for other devices
-        }
     }
 
     private suspend fun showPlain(title: String, message: String, imageUrl: String?, click: String?) {
@@ -338,7 +545,9 @@ class Cloud(
         val (cloud, buttons) = normalized(all)
         val ts = maxOf(System.currentTimeMillis(), (repo.kv("rules_ts")?.toLongOrNull() ?: 0L) + 1)
         val env = RulesEnvelope(ts = ts, from = "android", rules = cloud, buttons = buttons)
-        val ok = post(rulesTopic, encrypt(IfJson.encodeToString(RulesEnvelope.serializer(), env)))
+        val me = keys.get()
+        val plain = IfJson.encodeToJsonElement(RulesEnvelope.serializer(), env).jsonObject
+        val ok = post(rulesTopic, Crypto2.seal(plain, me.sign, recipients(me)))
         if (ok) {
             repo.kv("rules_ts", ts.toString())
             repo.kv("rules_sig", signature(all))
@@ -365,6 +574,9 @@ class Cloud(
                 }
             } catch (e: IOException) { null }
         } ?: return
+        val me = keys.get()
+        websLoaded.await()
+        val webSigns = activeWebs().map { it.sign }
         var best: RulesEnvelope? = null
         var newestTime = repo.kv("rules_time")?.toLongOrNull() ?: 0L
         for (line in body.lineSequence().filter { it.isNotBlank() }) {
@@ -375,10 +587,10 @@ class Cloud(
                 if (id != null && !rulesSeen.add(id)) continue
                 o["time"]?.jsonPrimitive?.longOrNull?.let { if (it > newestTime) newestTime = it }
                 val m = resolveBody(o, runCatching { o["attachment"]?.jsonObject }.getOrNull())
-                if (m.startsWith(Crypto.PREFIX)) {
-                    val env = IfJson.decodeFromString(RulesEnvelope.serializer(), Crypto.decrypt(m, key))
-                    if (env.type == "rules" && (best == null || env.ts > best!!.ts)) best = env
-                }
+                // Adopt ONLY sets sealed to us and signed by an active web we paired (never plain, S2, device or unknown).
+                val plain = EventGate.openRules(m, webSigns, me.enc) ?: continue
+                val env = IfJson.decodeFromJsonElement(RulesEnvelope.serializer(), plain)
+                if (best == null || env.ts > best!!.ts) best = env
             } catch (e: CancellationException) { throw e } catch (e: Exception) { /* skip bad line */ }
         }
         if (newestTime > 0) repo.kv("rules_time", newestTime.toString())
@@ -422,13 +634,15 @@ class Cloud(
     suspend fun flushHistory(): Boolean = histMutex.withLock {
         if (!configured) return@withLock true
         val q = loadQueue().toMutableList()
+        if (q.isEmpty()) return@withLock true
+        val me = keys.get()
         while (q.isNotEmpty()) {
             val h = q.first()
             val ev = buildJsonObject {
                 put("type", "history"); put("id", h.id); put("ts", h.ts)
                 put("entry", IfJson.encodeToJsonElement(HistoryEntry.serializer(), h))
-            }.toString()
-            if (!post(eventsTopic, encrypt(ev))) {
+            }
+            if (!post(eventsTopic, Crypto2.seal(ev, me.sign, recipients(me)))) {
                 saveQueue(q); Workers.scheduleCloudRetry(ctx); return@withLock false
             }
             q.removeAt(0)
@@ -437,5 +651,37 @@ class Cloud(
         true
     }
 
+    /** Recipients of rules/history: cloud + this device + every ACTIVE web. */
+    private suspend fun recipients(me: DeviceIdentity): List<String> = websLoaded.await().let { listOf(cloudEnc, me.enc.pub) + activeWebs().map { it.enc } }
+
     private fun JsonObject.str(k: String): String? = runCatching { this[k]?.jsonPrimitive?.contentOrNull }.getOrNull()
+
+    companion object {
+        /** Expected, harmless rejections (history/other types, messages for other recipients). */
+        private val QUIET_REJECTS = setOf("not-action", "not-recipient", "display-only")
+    }
+}
+
+/** [SeenStore] persisted in Room kv ("gate_seen" = JSON {id: acceptedAt}); entries kept >= 24 h, bounded size. */
+class RoomSeenStore(private val repo: Repo) : SeenStore {
+    private val m = Mutex()
+    private var map: LinkedHashMap<String, Long>? = null
+
+    private suspend fun loaded(): LinkedHashMap<String, Long> = map ?: LinkedHashMap<String, Long>().also { mm ->
+        runCatching {
+            IfJson.parseToJsonElement(repo.kv(KEY) ?: "{}").jsonObject.forEach { (k, v) -> v.jsonPrimitive.longOrNull?.let { mm[k] = it } }
+        }
+        map = mm
+    }
+
+    override suspend fun contains(id: String): Boolean = m.withLock { id in loaded() }
+
+    override suspend fun add(id: String, now: Long) = m.withLock {
+        val mm = loaded()
+        mm[id] = now
+        EventGate.prune(mm, now, EventGate.SEEN_MAX)
+        repo.kv(KEY, buildJsonObject { mm.forEach { (k, v) -> put(k, v) } }.toString())
+    }
+
+    private companion object { const val KEY = "gate_seen" }
 }

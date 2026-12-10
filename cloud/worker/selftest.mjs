@@ -1,7 +1,7 @@
 // Self test: node cloud/worker/selftest.mjs [--unit] [--live]
-// (a) unit checks (crypto, fill, conditions, prices, windows, hebcal logic) — offline
+// (a) unit checks (security v2: vectors, receiver gate, registration/webs/rules/reset with a fake ntfy; fill, conditions, prices, windows, hebcal logic) — offline
 // (b) live smoke against the real APIs for each trigger type (fetch + parse, nothing is published)
-import { keyFromHex, encryptString, decryptString, encryptJson, decryptJson } from './crypto.mjs';
+import { runV2Tests } from './selftest-v2.mjs';
 import { fill, checkConditions, parsePrice, ilToMs, il, inDailyWindow, isoWeek, MIN } from './util.mjs';
 import { normalize, holyIntervals, isHoly, fallbackShabbat, hebcalShouldFire, hebcalIngredients, fetchHebcal } from './hebcal.mjs';
 import { parseFeed } from './feeds.mjs';
@@ -25,20 +25,7 @@ const T = (date, time) => ilToMs(date, time);
 
 if (doUnit) {
   console.log('== unit ==');
-  // crypto
-  const k = Buffer.from([...Array(32).keys()]);
-  const iv = Buffer.from([...Array(12).keys()]);
-  // vector cross-checked with Python `cryptography` AESGCM
-  const VEC = 'E1.AAECAwQFBgcICQoLPCC-fqmJrTm3Y0AiZnWv-FRLpUl0MFQNJqK2brk3TPgHTfg0';
-  eq(encryptString(k, '{"hello":"שלום"}', iv), VEC, 'crypto vector encrypt');
-  eq(decryptString(k, VEC), '{"hello":"שלום"}', 'crypto vector decrypt');
-  const rk = keyFromHex('ab'.repeat(32));
-  const obj = { a: 1, t: 'עברית ✓', n: [1, 2] };
-  eq(decryptJson(rk, encryptJson(rk, obj)), obj, 'crypto round trip');
-  let threw = false;
-  try { decryptJson(k, encryptJson(rk, obj)); } catch { threw = true; }
-  ok(threw, 'crypto wrong key rejected');
-  ok(!/[+/=]/.test(encryptJson(rk, obj)), 'crypto base64url no pad');
+  await runV2Tests(ok, eq);
 
   // fill
   eq(fill('גשם {{rain_chance}}% · {{ min }}°–{{max}}° {{nope}}!', { rain_chance: '70', min: '9', max: '15' }), 'גשם 70% · 9°–15° !', 'fill ingredients');

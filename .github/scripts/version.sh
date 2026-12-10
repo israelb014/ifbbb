@@ -13,7 +13,7 @@ else
   elif grep -qiE '^(feat|feature)|\[minor\]' <<<"$subjects"; then next="$ma.$((mi+1)).0"
   else next="$ma.$mi.$((pa+1))"; fi
 fi
-notes=$(git log --format='- %s' "$range" --no-merges | grep -vE '^- (cloud: state|keepalive)' | head -40 || true)
+notes=$(git log --format='- %s' "$range" --no-merges | grep -vE '^- (cloud: |keepalive)' | head -40 || true)
 [ -z "$notes" ] && notes="- עדכון"
 echo "version=$next" >> "$GITHUB_OUTPUT"
 { echo "notes<<__EOF__"; echo "$notes"; echo "__EOF__"; } >> "$GITHUB_OUTPUT"

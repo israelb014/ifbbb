@@ -90,7 +90,9 @@ fun SettingsScreen(nav: NavController) {
         IfCard(Modifier.fillMaxWidth()) {
             SettingRow("device_link", "חבר מכשיר", "המחשב והדפדפן יראו וינהלו את היישומונים", onClick = { nav.navigate(Routes.PAIR) })
             Divider()
-            SettingRow("cloudclock", "ענן", cloudText(cloud), trailing = { CloudChip(cloud.configured, cloud.connected) })
+            SettingRow("cloudclock", "ענן", cloudText(cloud), trailing = { CloudChip(cloud.configured, cloud.connected, cloud.registration) })
+            Divider()
+            SettingRow("refresh", "אפס זיווג", "אחרי התקנה מחדש או החלפת טלפון", onClick = { nav.navigate(Routes.RESET) })
         }
 
         SectionLabel("אמינות")
@@ -133,8 +135,10 @@ fun SettingsScreen(nav: NavController) {
 
 private fun cloudText(s: com.ibfix.ifbbb.CloudStatus): String = when {
     !s.configured -> "לא מוגדר בגרסה הזו"
+    s.registration == com.ibfix.ifbbb.Registration.OTHER_DEVICE -> "מכשיר אחר רשום — אפס זיווג"
     else -> buildString {
-        append(if (s.connected) "מחובר" else "מנותק")
+        append(if (s.registration == com.ibfix.ifbbb.Registration.REGISTERED) "רשום בענן" else "ממתין לרישום")
+        append(if (s.connected) " · מחובר" else " · מנותק")
         s.lastEventAt?.let { append(" · אירוע אחרון ").append(relativeTime(it)) }
         s.lastPublishAt?.let { append(" · סנכרון ").append(relativeTime(it)) }
     }
@@ -172,67 +176,7 @@ fun qrBitmap(text: String, size: Int = 720, dark: Int = android.graphics.Color.B
 }
 
 @Composable
-fun PairScreen(nav: NavController) {
-    val c = LocalIf.current
-    val ctx = LocalContext.current
-    val code = remember { runCatching { EngineBridge.services.pairingCode() }.getOrDefault("") }
-    val qr = remember(code) { if (code.isBlank()) null else runCatching { qrBitmap(code) }.getOrNull() }
-    var copied by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Header("חבר מכשיר", onBack = { nav.popBackStack() })
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            if (code.isBlank()) {
-                IfCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        IfIcon("alert", c.warning, size = 36.dp)
-                        Spacer(Modifier.height(10.dp))
-                        Text("הענן לא מוגדר בגרסה הזו", style = T.h3, color = c.text)
-                        Text("אין קוד חיבור. התקן את הגרסה הרשמית מדף ההורדות.", style = T.body, color = c.muted, textAlign = TextAlign.Center)
-                    }
-                }
-                return@Column
-            }
-            IfCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    qr?.let {
-                        Box(Modifier.clip(RoundedCornerShape(18.dp)).background(Color.White).padding(10.dp)) {
-                            Image(it, "QR", Modifier.size(220.dp), filterQuality = FilterQuality.None)
-                        }
-                        Spacer(Modifier.height(16.dp))
-                    }
-                    Text("קוד החיבור שלך", style = T.label, color = c.muted)
-                    Spacer(Modifier.height(6.dp))
-                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.surface2).padding(14.dp)) {
-                        Text(code, style = T.mono.copy(textDirection = TextDirection.Ltr), color = c.text, maxLines = 4, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    PillButton(if (copied) "הועתק" else "העתק קוד", icon = if (copied) "check" else "copy", color = if (copied) c.success else c.accent, onClick = {
-                        ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("ifbbb", code))
-                        copied = true
-                    }, modifier = Modifier.fillMaxWidth())
-                }
-            }
-            IfCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("איך מחברים", style = T.h3, color = c.text)
-                    Step(1, "פתח במחשב או בדפדפן את האתר")
-                    Text(WEB_APP_URL, style = T.smallBold.copy(textDirection = TextDirection.Ltr), color = c.accent,
-                        modifier = Modifier.padding(start = 40.dp).tap { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(WEB_APP_URL))) } })
-                    Step(2, "או את אפליקציית המחשב ifbbb")
-                    Step(3, "הדבק את הקוד בשדה חיבור לטלפון")
-                    Step(4, "זהו — היישומונים בענן וכפתורי הטלפון יופיעו שם")
-                    Text("הקוד הוא מפתח ההצפנה שלך. אל תשתף אותו עם אחרים.", style = T.small, color = c.warning)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Step(n: Int, text: String) {
+internal fun Step(n: Int, text: String) {
     val c = LocalIf.current
     Row(verticalAlignment = Alignment.Top) {
         Box(Modifier.size(28.dp).clip(RoundedCornerShape(50)).background(c.accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {

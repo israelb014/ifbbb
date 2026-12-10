@@ -44,6 +44,7 @@ class DailyWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
         e.scheduler.rescheduleAll()
         var ok = true
         if (e.cloud.configured) {
+            runCatching { e.cloud.ensureRegistered() }
             ok = e.cloud.publishRules() and e.cloud.flushHistory()
             runCatching { e.cloud.pollRules() }
         }
@@ -67,7 +68,8 @@ class CloudRetryWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         val e = Engine.get() ?: return Result.retry()
         if (!e.cloud.configured) return Result.success()
         var ok = true
-        if (e.cloud.hasPendingRules()) ok = e.cloud.publishRules()
+        if (e.cloud.hasPendingWebs()) ok = e.cloud.publishWebs()
+        if (e.cloud.hasPendingRules()) ok = e.cloud.publishRules() && ok
         ok = e.cloud.flushHistory() && ok
         return if (ok || runAttemptCount > 8) Result.success() else Result.retry()
     }

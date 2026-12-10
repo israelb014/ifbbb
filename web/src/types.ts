@@ -10,7 +10,7 @@ export interface Rule {
   createdAt: number; updatedAt: number; lastRunAt: number | null; runCount: number;
 }
 export interface ButtonRef { id: string; name: string }
-export interface RulesEnvelope { v: 1; type: 'rules'; ts: number; from?: string; rules: Rule[]; buttons: ButtonRef[] }
+export interface RulesEnvelope { v: 2; type: 'rules'; id: string; ts: number; from?: string; rules: Rule[]; buttons: ButtonRef[] }
 export interface HistoryEntry {
   id: string; ts: number; ruleId: string; ruleName: string; device: string;
   trigger: string; triggerLabel: string; actions: string[]; ok: boolean; error: string | null; test?: boolean;

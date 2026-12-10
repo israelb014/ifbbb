@@ -19,11 +19,22 @@ data class PermStatus(
 data class UpdateInfo(val version: String, val notes: String, val apkUrl: String)
 
 data class CloudStatus(
-    val configured: Boolean,   // BuildConfig key/topics present
+    val configured: Boolean,   // BuildConfig topics + cloud public keys present
     val connected: Boolean,    // events stream currently connected
     val lastPublishAt: Long?,
     val lastEventAt: Long?,
+    val registration: String = Registration.PENDING, // Registration.*: is this phone the device in cloud/device.pub
 )
+
+/** Values of [CloudStatus.registration]. */
+object Registration {
+    const val REGISTERED = "registered"
+    const val PENDING = "pending"
+    const val OTHER_DEVICE = "other_device"
+}
+
+/** A connected computer as shown in "חבר מכשיר". */
+data class WebInfo(val kid: String, val name: String, val addedAt: Long, val revoked: Boolean)
 
 /**
  * Contract between UI (ui/ package) and engine (engine/ package).
@@ -48,10 +59,21 @@ interface AppServices {
     /** Request/open settings for one permission id. Runtime ones use the activity's launcher. */
     fun requestPermission(activity: Activity, id: String)
 
-    // Cloud / pairing
+    // Cloud / pairing (SPEC Security v2)
     val cloudStatus: StateFlow<CloudStatus>
-    fun pairingCode(): String                        // "IFBBB1-..." or "" if not configured
+    /** Creates a NEW web keypair, adds it to the connected list, publishes `webs`; returns "IFBBB2-..." or "" if not configured. */
+    suspend fun createPairingCode(): String
+    val webs: StateFlow<List<WebInfo>>
+    suspend fun revokeWeb(kid: String)
     suspend fun republishCloud()
+    /** kid of this phone's signing key (shown in "אפס זיווג"). */
+    suspend fun deviceKid(): String
+    /** Publishes `reset_request` (self-signed with the current device keys). */
+    suspend fun requestPairingReset(): Boolean
+    /** Publishes `reset_confirm` with the code from the GitHub workflow log. */
+    suspend fun confirmPairingReset(code: String): Boolean
+    /** Re-reads cloud/device.pub now; returns a Registration.* value. */
+    suspend fun refreshRegistration(): String
 
     // Updates
     val update: StateFlow<UpdateInfo?>

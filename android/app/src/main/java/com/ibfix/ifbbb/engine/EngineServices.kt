@@ -18,6 +18,10 @@ import com.ibfix.ifbbb.CloudStatus
 import com.ibfix.ifbbb.IfbbbApp
 import com.ibfix.ifbbb.PermStatus
 import com.ibfix.ifbbb.UpdateInfo
+import com.ibfix.ifbbb.WebInfo
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import com.ibfix.ifbbb.data.ExportFile
 import com.ibfix.ifbbb.data.HistoryEntry
 import com.ibfix.ifbbb.data.IfJson
@@ -92,6 +96,7 @@ class EngineServices(ctx: Context, private val repo: Repo) : AppServices {
         scope.launch {
             reloadSamsung()
             deviceId()
+            runCatching { cloud.ensureRegistered() } // first launch: generate device keys + publish `register`
             runCatching { scheduler.rescheduleAll() }
             runCatching { Workers.scheduleDaily(app) }
             updater.check()
@@ -225,8 +230,17 @@ class EngineServices(ctx: Context, private val repo: Repo) : AppServices {
     }
 
     override val cloudStatus: StateFlow<CloudStatus> get() = cloud.status
-    override fun pairingCode(): String = cloud.pairingCode()
+    override suspend fun createPairingCode(): String = cloud.createPairingCode()
+    override val webs: StateFlow<List<WebInfo>> by lazy {
+        cloud.webs.map { l -> l.map { WebInfo(it.kid, it.name, it.addedAt, it.revoked) } }
+            .stateIn(scope, SharingStarted.Eagerly, emptyList())
+    }
+    override suspend fun revokeWeb(kid: String) = cloud.revokeWeb(kid)
     override suspend fun republishCloud() { cloud.publishRules() }
+    override suspend fun deviceKid(): String = cloud.deviceKid()
+    override suspend fun requestPairingReset(): Boolean = cloud.requestReset()
+    override suspend fun confirmPairingReset(code: String): Boolean = cloud.confirmReset(code)
+    override suspend fun refreshRegistration(): String = cloud.refreshRegistration()
 
     override val update: StateFlow<UpdateInfo?> get() = updater.update
     override suspend fun checkUpdate(): UpdateInfo? = updater.check()

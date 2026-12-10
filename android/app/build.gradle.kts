@@ -11,6 +11,16 @@ val appVersion = env("IFBBB_VERSION", "0.0.0-dev")
 val vParts = appVersion.substringBefore("-").split(".").map { it.toIntOrNull() ?: 0 } + listOf(0, 0, 0)
 val appVersionCode = maxOf(1, vParts[0] * 10000 + vParts[1] * 100 + vParts[2])
 
+// SPEC Security v2: cloud PUBLIC keys (Ed25519 sign, X25519 enc) baked in from shared/cloud-keys.json.
+val cloudKeysFile = rootProject.file("../shared/cloud-keys.json")
+val cloudKeysJson = if (cloudKeysFile.exists()) cloudKeysFile.readText() else ""
+fun cloudKey(field: String): String {
+    val v = Regex("\"$field\"\\s*:\\s*\"([A-Za-z0-9_-]{43})\"").find(cloudKeysJson)?.groupValues?.get(1)
+    return v ?: throw GradleException("shared/cloud-keys.json: missing or invalid \"$field\"")
+}
+val cloudSignPub = cloudKey("sign")
+val cloudEncPub = cloudKey("enc")
+
 android {
     namespace = "com.ibfix.ifbbb"
     compileSdk = 36
@@ -20,7 +30,8 @@ android {
         targetSdk = 36
         versionCode = appVersionCode
         versionName = appVersion
-        buildConfigField("String", "IFBBB_KEY", "\"${env("IFBBB_KEY")}\"")
+        buildConfigField("String", "CLOUD_SIGN_PUB", "\"$cloudSignPub\"")
+        buildConfigField("String", "CLOUD_ENC_PUB", "\"$cloudEncPub\"")
         buildConfigField("String", "RULES_TOPIC", "\"${env("IFBBB_RULES_TOPIC")}\"")
         buildConfigField("String", "EVENTS_TOPIC", "\"${env("IFBBB_EVENTS_TOPIC")}\"")
         buildConfigField("String", "GITHUB_REPO", "\"israelb014/ifbbb\"")
@@ -50,7 +61,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     sourceSets["main"].assets.srcDirs("src/main/assets", "../../shared-assets-gen")
-    packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
+    packaging { resources { excludes += listOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/9/OSGI-INF/MANIFEST.MF") } }
 }
 
 // Copy the shared catalog/icons/templates/font into generated assets + font res.
@@ -64,6 +75,12 @@ val syncFont by tasks.registering(Copy::class) {
     into("src/main/res/font")
 }
 tasks.named("preBuild") { dependsOn(syncShared, syncFont) }
+
+// Unit tests read the cross-platform vectors straight from shared/testvectors.
+tasks.withType<Test>().configureEach {
+    systemProperty("ifbbb.vectors", rootProject.file("../shared/testvectors/v2.json").absolutePath)
+    inputs.file(rootProject.file("../shared/testvectors/v2.json"))
+}
 
 dependencies {
     val bom = platform("androidx.compose:compose-bom:2025.12.01")
@@ -91,5 +108,6 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.osmdroid:osmdroid-android:6.1.20")
     implementation("com.google.zxing:core:3.5.3")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
     testImplementation("junit:junit:4.13.2")
 }

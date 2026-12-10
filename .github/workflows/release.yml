@@ -2,7 +2,7 @@ name: release
 on:
   push:
     branches: [main]
-    paths-ignore: ['cloud/*.enc', 'cloud/keepalive.txt', '**.md', '.github/workflows/cloud.yml', '.github/workflows/keepalive.yml']
+    paths-ignore: ['cloud/*.enc', 'cloud/device.pub', 'cloud/webs.json', '.github/workflows/pairing-reset.yml', 'cloud/keepalive.txt', '**.md', '.github/workflows/cloud.yml', '.github/workflows/keepalive.yml']
   workflow_dispatch:
 
 concurrency: { group: release, cancel-in-progress: false }
@@ -33,7 +33,6 @@ jobs:
         working-directory: android
         env:
           IFBBB_VERSION: ${{ needs.version.outputs.version }}
-          IFBBB_KEY: ${{ secrets.IFBBB_KEY }}
           IFBBB_RULES_TOPIC: ${{ secrets.IFBBB_RULES_TOPIC }}
           IFBBB_EVENTS_TOPIC: ${{ secrets.IFBBB_EVENTS_TOPIC }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -71,6 +70,15 @@ jobs:
           touch _pages/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         with: { path: _pages }
+
+  cloudtest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Cloud security + logic tests
+        run: cd cloud && npm ci --no-audit --no-fund && node worker/selftest.mjs --unit
 
   desktop:
     needs: version
@@ -113,7 +121,7 @@ jobs:
         with: { name: "desktop-${{ matrix.name }}", path: "out/*", if-no-files-found: error }
 
   release:
-    needs: [version, android, web, desktop]
+    needs: [version, android, web, desktop, cloudtest]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

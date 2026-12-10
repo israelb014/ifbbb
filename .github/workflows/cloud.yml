@@ -18,7 +18,8 @@ jobs:
         working-directory: cloud
       - name: Evaluate cloud rules
         env:
-          IFBBB_KEY: ${{ secrets.IFBBB_KEY }}
+          CLOUD_SIGN_PRIV: ${{ secrets.CLOUD_SIGN_PRIV }}
+          CLOUD_ENC_PRIV: ${{ secrets.CLOUD_ENC_PRIV }}
           IFBBB_RULES_TOPIC: ${{ secrets.IFBBB_RULES_TOPIC }}
           IFBBB_EVENTS_TOPIC: ${{ secrets.IFBBB_EVENTS_TOPIC }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -27,7 +28,7 @@ jobs:
         if: always()
         run: |
           git config user.name "ifbbb-cloud"; git config user.email "ifbbb-cloud@users.noreply.github.com"
-          git add cloud/*.enc 2>/dev/null || true
+          git add -A cloud/
           git diff --cached --quiet && { echo "no changes"; exit 0; }
           git commit -qm "cloud: state"
           for i in 1 2 3 4 5; do

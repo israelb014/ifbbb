@@ -1,0 +1,31 @@
+name: pairing-reset
+# Run manually after reinstalling the Android app and tapping "אפס זיווג".
+# The log prints a reset code bound to the requesting device key (useless for any other key).
+on: workflow_dispatch
+concurrency: { group: cloud, cancel-in-progress: false }
+permissions: { contents: write }
+jobs:
+  reset:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm ci --omit=dev --no-audit --no-fund
+        working-directory: cloud
+      - name: Wait for reset request, print code, wait for confirm
+        env:
+          CLOUD_SIGN_PRIV: ${{ secrets.CLOUD_SIGN_PRIV }}
+          CLOUD_ENC_PRIV: ${{ secrets.CLOUD_ENC_PRIV }}
+          IFBBB_RULES_TOPIC: ${{ secrets.IFBBB_RULES_TOPIC }}
+          IFBBB_EVENTS_TOPIC: ${{ secrets.IFBBB_EVENTS_TOPIC }}
+        run: node cloud/worker/reset.mjs
+      - name: Commit
+        if: always()
+        run: |
+          git config user.name "ifbbb-cloud"; git config user.email "ifbbb-cloud@users.noreply.github.com"
+          git add -A cloud/
+          git diff --cached --quiet && exit 0
+          git commit -qm "cloud: pairing reset"
+          for i in 1 2 3 4 5; do git push && exit 0; sleep $((i*3)); git pull --rebase -q; done; exit 1

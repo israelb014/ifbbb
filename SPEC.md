@@ -178,6 +178,9 @@ connected-computers list shows each web (name, date) with "בטל" → marks rev
   (plaintext public keys). Revoked webs are no longer trusted signers or recipients anywhere.
 - `reset_request` (S2, self-signed by the NEW device key): `{"type":"reset_request","id","ts","sign","enc"}`.
 - `reset_confirm` (S2, self-signed by the same new key): `{"type":"reset_confirm","id","ts","sign","enc","code"}`.
+- `unregister` (E2, signed by the REGISTERED device, recipients cloud): `{"type":"unregister","id","ts"}`. Cloud accepts it
+  only if the signer is the currently registered device and `ts` > the registration's ts; it then deletes `cloud/device.pub`
+  and `cloud/webs.json` and clears the rules (back to "no device": the next valid `register` wins). Used by the e2e test.
 
 ## Pairing reset ("אפס זיווג" in the app, for a reinstall)
 1. App (Settings > "אפס זיווג") publishes `reset_request` with its current keys and shows its device kid + steps:

@@ -1,6 +1,5 @@
-// ntfy client: poll cached messages, publish plain pushes and encrypted envelopes.
+// ntfy client: poll cached messages, publish plain pushes and raw (E2./S2.) envelopes.
 import { fetchRetry } from './util.mjs';
-import { encryptJson } from './crypto.mjs';
 
 export const ntfyBase = () => (process.env.NTFY_BASE || 'https://ntfy.sh').replace(/\/+$/, '');
 
@@ -38,12 +37,13 @@ export async function publishPlain(topic, body, { title, tags, attach, click } =
   return res.json().catch(() => ({}));
 }
 
-export async function publishEncrypted(topic, key, obj) {
+/** Publish a raw body (an "E2." / "S2." wire string). */
+export async function publishRaw(topic, wire) {
   const url = `${ntfyBase()}/${encodeURIComponent(topic)}`;
   const res = await fetchRetry(url, {
     method: 'POST',
     headers: { 'content-type': 'text/plain' },
-    body: encryptJson(key, obj),
+    body: wire,
   }, { timeoutMs: 15_000, retries: 2 });
   return res.json().catch(() => ({}));
 }

@@ -60,12 +60,24 @@ data class ButtonRef(val id: String, val name: String)
 
 @Serializable
 data class RulesEnvelope(
-    val v: Int = 1,
+    val v: Int = 2,
     val type: String = "rules",
+    val id: String = UUID.randomUUID().toString(),
     val ts: Long,
     val from: String = "android",
     val rules: List<Rule>,
     val buttons: List<ButtonRef> = emptyList(),
+)
+
+/** A paired web/desktop (SPEC Security v2 `webs`). The phone keeps only the PUBLIC keys. */
+@Serializable
+data class WebEntry(
+    val kid: String,          // kid of the web's Ed25519 sign key
+    val sign: String,         // Ed25519 pub, base64url raw
+    val enc: String,          // X25519 pub, base64url raw
+    val name: String,
+    val addedAt: Long,
+    val revoked: Boolean = false,
 )
 
 val IfJson = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = true; isLenient = true }

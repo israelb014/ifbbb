@@ -1,20 +1,27 @@
 // ifbbb cloud worker — one run. Usage: node cloud/worker/run.mjs
-// env: IFBBB_KEY, IFBBB_RULES_TOPIC, IFBBB_EVENTS_TOPIC, [NTFY_BASE], [CLOUD_DIR], [DRY_RUN=1], [NOW=ms|ISO], [GITHUB_TOKEN]
-import { readFile, writeFile, rename } from 'node:fs/promises';
-import { existsSync, readFileSync } from 'node:fs';
+// env: CLOUD_SIGN_PRIV, CLOUD_ENC_PRIV (base64url raw), IFBBB_RULES_TOPIC, IFBBB_EVENTS_TOPIC,
+//      [NTFY_BASE], [CLOUD_DIR], [DRY_RUN=1], [NOW=ms|ISO], [GITHUB_TOKEN],
+//      [CLOUD_KEYS_PATH | CLOUD_SIGN_PUB + CLOUD_ENC_PUB] (expected public keys; default shared/cloud-keys.json)
+// Security model: SPEC.md "Security v2".
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { keyFromHex, encryptJson, decryptJson } from './crypto.mjs';
-import { poll, publishPlain, publishEncrypted } from './ntfy.mjs';
+import { seal, open, openSelfSigned, kidOf } from './crypto2.mjs';
+import { poll, publishPlain, publishRaw } from './ntfy.mjs';
 import { fetchHebcal, holyIntervals, isHoly } from './hebcal.mjs';
 import { TRIGGERS, TriggerError } from './triggers.mjs';
 import { checkConditions, fill, sha256, uuid, withTimeout, HttpError, HOUR, fetchText, il } from './util.mjs';
+import {
+  loadCloudKeys, loadWorld, saveWorld, isKey, trustedSigners, recipients, emptyRules, infoEntry, tryResetConfirm,
+} from './store.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_CLOUD_DIR = path.resolve(HERE, '..');
 const RULE_TIMEOUT_MS = 25_000;
 const HISTORY_CAP = 500;
 const ERROR_QUIET_MS = 6 * HOUR;
+export const FOREIGN_REGISTER_ERROR = 'ניסיון רישום מכשיר נוסף נדחה';
+export const RESET_DONE_TEXT = 'הזיווג אופס';
 
 // ---------- catalog ----------
 let catalogCache;
@@ -35,68 +42,42 @@ export function isCloudTrigger(id) {
   return t ? t.where === 'cloud' : id in TRIGGERS;
 }
 
-// ---------- files ----------
-export async function loadEnc(dir, name, key) {
-  const f = path.join(dir, name);
-  if (!existsSync(f)) return null;
-  const txt = (await readFile(f, 'utf8')).trim();
-  if (!txt) return null;
-  try {
-    return decryptJson(key, txt);
-  } catch (e) {
-    throw new Error(`cannot decrypt ${name} (wrong IFBBB_KEY?)`);
-  }
-}
-
-async function saveEnc(dir, name, key, obj) {
-  const f = path.join(dir, name);
-  await writeFile(f + '.tmp', encryptJson(key, obj) + '\n');
-  await rename(f + '.tmp', f);
-}
+// ---------- topics ----------
+const isWire = (t) => t.startsWith('E2.') || t.startsWith('S2.');
 
 /** ntfy turns bodies > 4 KB into attachments — read those too. */
 export async function messageBody(ev) {
   const m = String(ev.message || '');
-  if (m.startsWith('E1.')) return m;
+  if (isWire(m)) return m;
   if (ev.attachment?.url && (ev.attachment.size || 0) < 2_000_000) {
     try {
       const t = (await fetchText(ev.attachment.url, {}, { timeoutMs: 15_000, retries: 1 })).trim();
-      if (t.startsWith('E1.')) return t;
+      if (isWire(t)) return t;
     } catch { /* expired attachment */ }
   }
   return m;
 }
 
 /**
- * Decrypt all new E1 messages of a topic. ntfy's since=<id> is unreliable when several messages share
+ * All new messages of a topic (raw bodies). ntfy's since=<id> is unreliable when several messages share
  * the same second (and ntfy.sh writes its cache in batches), so we poll since=<newest time - 120 s>
  * (inclusive) and skip the ids already seen in that overlap window.
  * cursor = {t: unix seconds of newest seen message, ids: [ids seen in (t-120 .. t)]}.
- * Returns {msgs:[{ev,obj}], cursor, lastId, bad}.
+ * Returns {items:[{ev, body}], cursor}.
  */
-async function readTopic(topic, cursor, key, log) {
+export async function readTopic(topic, cursor) {
   const OVERLAP = 120;
   const evs = await poll(topic, cursor?.t ? String(cursor.t - OVERLAP) : 'all');
   const seen = new Set(cursor?.ids || []);
   const fresh = evs.filter((ev) => !cursor?.t || (ev.time >= cursor.t - OVERLAP && !seen.has(ev.id)));
-  const msgs = [];
-  let bad = 0;
-  for (const ev of fresh) {
-    const body = await messageBody(ev);
-    if (!body.startsWith('E1.')) continue; // plain readable push
-    try {
-      msgs.push({ ev, obj: decryptJson(key, body) });
-    } catch {
-      bad++;
-    }
-  }
-  if (bad) log(`  ${bad} undecryptable message(s) on topic`);
+  const items = [];
+  for (const ev of fresh) items.push({ ev, body: await messageBody(ev) });
   let next = cursor || null;
   if (fresh.length) {
     const t = Math.max(...evs.map((e) => e.time));
     next = { t, ids: evs.filter((e) => e.time >= t - OVERLAP).map((e) => e.id).sort() };
   }
-  return { msgs, cursor: next, lastId: fresh.length ? fresh[fresh.length - 1].id : null, bad };
+  return { items, cursor: next };
 }
 
 // ---------- errors ----------
@@ -125,11 +106,105 @@ export function makeEntry(rule, { ok = true, error = null, test = false, now }) 
   };
 }
 
+// ---------- rules topic ----------
+/**
+ * Apply the rules-topic messages (in ntfy order) to the world. Handles register (TOFU), webs (device only),
+ * rules (device / active web), unregister (device only), reset_confirm (pending reset). Everything else is ignored.
+ * Returns stats; pushes history entries into `entries`.
+ */
+export function applyRulesMessages(world, items, { now, log = () => {}, entries = [] }) {
+  const st = { v1: 0, plain: 0, rejected: 0, adopted: false, registered: false, unregistered: false, reset: false };
+  const list = items.map((x, i) => ({ ...x, i, s2: x.body.startsWith('S2.') ? openSelfSigned(x.body) : null }));
+  list.sort((a, b) => (a.ev.time || 0) - (b.ev.time || 0) || a.i - b.i);
+  const validReg = (o) => o && o.type === 'register' && isKey(o.sign) && isKey(o.enc) && Number.isFinite(o.ts);
+  for (let n = 0; n < list.length; n++) {
+    const { body, ev } = list[n];
+    if (body.startsWith('S2.')) {
+      const o = list[n].s2;
+      if (!o) { st.rejected++; log('  rejected S2 message: bad self-signature'); continue; }
+      if (validReg(o)) {
+        if (!world.device) {
+          // earliest by ntfy time, then ts
+          let best = list[n];
+          for (let k = n + 1; k < list.length && (list[k].ev.time || 0) === (ev.time || 0); k++) {
+            if (validReg(list[k].s2) && list[k].s2.ts < best.s2.ts) best = list[k];
+          }
+          const b = best.s2;
+          world.device = { sign: b.sign, enc: b.enc, kid: kidOf(b.sign), registeredAt: now, regTs: b.ts };
+          st.registered = true;
+          log(`  device registered: kid ${world.device.kid}`);
+          if (best !== list[n] && kidOf(o.sign) !== world.device.kid) foreign(world, kidOf(o.sign), { now, log, entries });
+        } else if (kidOf(o.sign) !== world.device.kid) {
+          foreign(world, kidOf(o.sign), { now, log, entries });
+        }
+      } else if (o.type === 'reset_confirm') {
+        const r = tryResetConfirm(world, o, now);
+        if (r.ok) {
+          st.reset = true;
+          log(`  pairing reset accepted: new device kid ${world.device.kid}, all webs revoked`);
+          entries.push(infoEntry(RESET_DONE_TEXT, { now, uuid }));
+        } else {
+          log(`  reset_confirm rejected: ${r.reason}`);
+        }
+      }
+      continue; // reset_request is handled by reset.mjs
+    }
+    if (body.startsWith('E2.')) {
+      const r = open(body, trustedSigners(world), world.keys.enc);
+      if (!r.ok) { st.rejected++; log(`  rejected E2 message: ${r.reason}`); continue; }
+      const o = r.obj || {};
+      const fromDevice = !!world.device && r.signerKid === world.device.kid;
+      if (o.type === 'rules') {
+        if (!Array.isArray(o.rules) || !Number.isFinite(Number(o.ts))) { st.rejected++; continue; }
+        if (Number(o.ts) > Number(world.rulesSet.ts || 0)) {
+          world.rulesSet = {
+            v: 2, type: 'rules', id: o.id || null, ts: Number(o.ts), from: o.from || null,
+            rules: o.rules, buttons: Array.isArray(o.buttons) ? o.buttons : [], signer: r.signerKid,
+          };
+          st.adopted = true;
+          log(`  adopted rules set ts=${o.ts} from=${o.from} signer=${r.signerKid} (${o.rules.length} rules)`);
+        }
+      } else if (o.type === 'webs') {
+        if (!fromDevice) { st.rejected++; log('  rejected webs message: not signed by the device'); continue; }
+        if (!Array.isArray(o.webs) || !(Number(o.ts) > Number(world.webs?.ts || 0))) continue;
+        const webs = o.webs.filter((w) => w && isKey(w.sign) && isKey(w.enc)).map((w) => ({
+          kid: kidOf(w.sign), sign: w.sign, enc: w.enc, name: String(w.name || ''), addedAt: Number(w.addedAt) || 0, revoked: !!w.revoked,
+        }));
+        world.webs = { v: 2, id: o.id || null, ts: Number(o.ts), webs };
+        log(`  webs list ts=${o.ts}: ${webs.filter((w) => !w.revoked).length} active, ${webs.filter((w) => w.revoked).length} revoked`);
+      } else if (o.type === 'unregister') {
+        if (!fromDevice) { st.rejected++; log('  rejected unregister: not signed by the device'); continue; }
+        if (!(Number(o.ts) > Number(world.device.regTs || 0))) { st.rejected++; log('  rejected unregister: older than the registration'); continue; }
+        log(`  device ${world.device.kid} unregistered — device.pub and webs.json removed, rules cleared`);
+        world.device = null;
+        world.webs = null;
+        world.rulesSet = emptyRules();
+        world.state.rules = {};
+        world.state.pendingReset = null;
+        world.state.foreignKids = [];
+        st.unregistered = true;
+      }
+      continue;
+    }
+    if (body.startsWith('E1.')) st.v1++;
+    else st.plain++;
+  }
+  if (st.v1) log(`  ignored ${st.v1} v1 (E1) message(s)`);
+  return st;
+}
+
+function foreign(world, kid, { now, log, entries }) {
+  log(`  register from another key ignored: kid ${kid}`);
+  if (world.state.foreignKids.includes(kid)) return;
+  world.state.foreignKids = [...world.state.foreignKids, kid].slice(-50);
+  entries.push(infoEntry(FOREIGN_REGISTER_ERROR, { ok: false, now, uuid }));
+}
+
 // ---------- main run ----------
 export async function runOnce(opts = {}) {
   const env = process.env;
   const cloudDir = path.resolve(opts.cloudDir || env.CLOUD_DIR || DEFAULT_CLOUD_DIR);
-  const key = keyFromHex(opts.key || env.IFBBB_KEY);
+  const keys = opts.keys || loadCloudKeys(env);
   const rulesTopic = opts.rulesTopic || env.IFBBB_RULES_TOPIC;
   const eventsTopic = opts.eventsTopic || env.IFBBB_EVENTS_TOPIC;
   if (!rulesTopic || !eventsTopic) throw new Error('IFBBB_RULES_TOPIC and IFBBB_EVENTS_TOPIC are required');
@@ -139,58 +214,50 @@ export async function runOnce(opts = {}) {
   if (!Number.isFinite(now)) throw new Error('bad NOW');
   const log = opts.log || ((...a) => console.log(...a));
   const p = il(now);
-  log(`ifbbb cloud run ${p.date} ${p.time} Israel${dryRun ? ' (DRY_RUN)' : ''}`);
+  log(`ifbbb cloud run ${p.date} ${p.time} Israel${dryRun ? ' (DRY_RUN)' : ''} — cloud sign kid ${keys.signKid}`);
 
-  // 1. load
-  const rulesFile = await loadEnc(cloudDir, 'rules.enc', key);
-  const stateFile = await loadEnc(cloudDir, 'state.enc', key);
-  const historyFile = await loadEnc(cloudDir, 'history.enc', key);
-  let rulesSet = rulesFile || { v: 1, type: 'rules', ts: 0, rules: [], buttons: [] };
-  const state = stateFile ? structuredClone(stateFile) : { lastRulesMsgId: null, lastEventsMsgId: null, rules: {} };
-  state.rules ||= {};
-  state.cursors ||= { rules: null, events: null };
-  const history = historyFile?.entries ? [...historyFile.entries] : [];
+  // 1. load (a v2 file that fails to verify/decrypt throws → exit 1; missing / v1 = empty)
+  const world = await loadWorld(cloudDir, keys);
+  const { state } = world;
+  if (state.pendingReset && now > state.pendingReset.expires) {
+    log('  pending pairing reset expired');
+    state.pendingReset = null;
+  }
+  const history = world.history;
   const newEntries = []; // our own entries (also published)
-  let undecryptable = 0;
 
   // 2. rules topic
+  let rulesStats = null;
   try {
-    const r = await readTopic(rulesTopic, state.cursors.rules, key, log);
-    undecryptable += r.bad;
-    let best = null;
-    for (const { obj } of r.msgs) {
-      if (obj?.type === 'rules' && Array.isArray(obj.rules) && Number(obj.ts) > (best?.ts || 0)) best = obj;
-    }
-    if (best && Number(best.ts) > Number(rulesSet.ts || 0)) {
-      rulesSet = { v: 1, type: 'rules', ts: Number(best.ts), from: best.from, rules: best.rules, buttons: best.buttons || [] };
-      log(`  adopted rules set ts=${best.ts} from=${best.from} (${best.rules.length} rules)`);
-    }
+    const r = await readTopic(rulesTopic, state.cursors.rules);
+    rulesStats = applyRulesMessages(world, r.items, { now, log, entries: newEntries });
     state.cursors.rules = r.cursor;
-    if (r.lastId) state.lastRulesMsgId = r.lastId;
   } catch (e) {
     log(`  rules topic read failed: ${e.message}`);
   }
+  if (!world.device) log('  no device registered yet — nothing to evaluate');
 
-  // 3. events topic → history
+  // 3. events topic → history (signed by cloud / device / active web, cloud is a recipient)
   try {
-    const r = await readTopic(eventsTopic, state.cursors.events, key, log);
-    undecryptable += r.bad;
-    for (const { obj } of r.msgs) {
-      if (obj?.type === 'history' && obj.entry?.id) history.push(obj.entry);
+    const r = await readTopic(eventsTopic, state.cursors.events);
+    const trusted = trustedSigners(world, { cloud: true });
+    let rejected = 0;
+    for (const { body } of r.items) {
+      if (!body.startsWith('E2.')) continue;
+      const o = open(body, trusted, keys.enc);
+      if (!o.ok) { if (o.reason !== 'not-recipient') rejected++; continue; }
+      if (o.obj?.type === 'history' && o.obj.entry?.id) history.push(o.obj.entry);
     }
+    if (rejected) log(`  ${rejected} event message(s) rejected (untrusted signer / bad signature)`);
     state.cursors.events = r.cursor;
-    if (r.lastId) state.lastEventsMsgId = r.lastId;
   } catch (e) {
     log(`  events topic read failed: ${e.message}`);
-  }
-  if (undecryptable) {
-    newEntries.push(makeEntry(null, { ok: false, error: `התקבלו ${undecryptable} הודעות שלא ניתן לפענח (מפתח שונה?)`, now }));
   }
 
   // 6. Shabbat / Yom Tov guard
   let hebItems = null;
   try {
-    hebItems = await fetchHebcal(now);
+    hebItems = opts.hebcalItems !== undefined ? opts.hebcalItems : await fetchHebcal(now);
   } catch (e) {
     log(`  hebcal unreachable (${e.message}) — using Friday 15:00–Saturday 20:00 fallback`);
   }
@@ -199,11 +266,12 @@ export async function runOnce(opts = {}) {
 
   const fires = []; // for reporting
   const publishQueue = [];
+  const pub = { now, keys, world, eventsTopic, dryRun, log };
   if (holy) {
     log('  Shabbat/Yom Tov — skipping all rule evaluation and publishing');
-  } else {
+  } else if (world.device) {
     // 4. evaluate rules
-    const rules = (rulesSet.rules || []).filter((r) => r && r.id && r.enabled !== false && r.trigger &&
+    const rules = (world.rulesSet.rules || []).filter((r) => r && r.id && r.enabled !== false && r.trigger &&
       TRIGGERS[r.trigger.type] && isCloudTrigger(r.trigger.type));
     const results = await Promise.allSettled(rules.map((rule) =>
       withTimeout((signal) => evalRule(rule, state.rules[rule.id], { ...ctxBase, signal }), RULE_TIMEOUT_MS)));
@@ -240,24 +308,20 @@ export async function runOnce(opts = {}) {
     // 5. actions
     for (const { rule, ing } of fires) {
       log(`  FIRE "${rule.name}" (${rule.trigger.type}) ${JSON.stringify(ing)}`);
-      publishQueue.push(doFire(rule, ing, { now, key, eventsTopic, dryRun, log }).then((entry) => newEntries.push(entry)));
+      publishQueue.push(doFire(rule, ing, pub).then((entry) => newEntries.push(entry)));
     }
     await Promise.allSettled(publishQueue);
   }
 
   // prune state of rules that no longer exist
-  const ids = new Set((rulesSet.rules || []).map((r) => r.id));
+  const ids = new Set((world.rulesSet.rules || []).map((r) => r.id));
   for (const id of Object.keys(state.rules)) if (!ids.has(id)) delete state.rules[id];
 
-  // publish error/undecryptable history entries (fire entries were published inside doFire)
-  for (const e of newEntries.filter((x) => !x.ok && !x._published)) {
-    if (holy) break; // nothing is published during Shabbat
-    if (!dryRun) {
-      await publishEncrypted(eventsTopic, key, { type: 'history', id: uuid(), ts: now, entry: e })
-        .catch((err) => log(`  publish history failed: ${err.message}`));
-    }
+  // publish non-fire history entries (errors, reset) — fire entries were published inside doFire
+  if (!holy) {
+    for (const e of newEntries.filter((x) => !x._published)) await publishHistory(e, pub);
   }
-  const ownEntries = holy ? [] : newEntries.map(({ _published, ...e }) => e);
+  const ownEntries = holy ? newEntries.filter((e) => !e._published).map(({ _published, ...e }) => e) : newEntries.map(({ _published, ...e }) => e);
 
   // history merge
   const seen = new Set();
@@ -267,18 +331,9 @@ export async function runOnce(opts = {}) {
     .slice(0, HISTORY_CAP);
 
   // 7. write changed files
-  const changed = [];
-  const writeIfChanged = async (name, oldObj, newObj) => {
-    if (oldObj && JSON.stringify(oldObj) === JSON.stringify(newObj)) return;
-    if (!oldObj && name === 'history.enc' && !newObj.entries.length) return;
-    changed.push(name);
-    if (!dryRun) await saveEnc(cloudDir, name, key, newObj);
-  };
-  await writeIfChanged('rules.enc', rulesFile, rulesSet);
-  await writeIfChanged('state.enc', stateFile, state);
-  await writeIfChanged('history.enc', historyFile, { entries: merged });
+  const changed = await saveWorld(world, { dryRun, historyEntries: merged });
   log(`  done: ${fires.length} fire(s), ${ownEntries.filter((e) => !e.ok).length} error(s), changed: ${changed.join(', ') || 'nothing'}${dryRun ? ' (not written)' : ''}`);
-  return { holy, fires, entries: ownEntries, changed, state, rulesSet };
+  return { holy, fires, entries: ownEntries, changed, state, rulesSet: world.rulesSet, device: world.device, webs: world.webs, rulesStats };
 }
 
 async function evalRule(rule, prevState, ctx) {
@@ -300,7 +355,15 @@ async function evalRule(rule, prevState, ctx) {
   return { st, fired };
 }
 
-async function doFire(rule, ing, { now, key, eventsTopic, dryRun, log }) {
+/** history event: E2 signed by cloud, recipients cloud + device + active webs. */
+async function publishHistory(entry, { now, keys, world, eventsTopic, dryRun, log }) {
+  if (dryRun || !world.device) return;
+  const wire = seal({ type: 'history', id: uuid(), ts: now, entry }, keys.sign, recipients(world, { cloud: true }));
+  await publishRaw(eventsTopic, wire).catch((e) => log(`  publish history failed: ${e.message}`));
+}
+
+async function doFire(rule, ing, pub) {
+  const { now, keys, world, eventsTopic, dryRun } = pub;
   const actions = Array.isArray(rule.actions) ? rule.actions : [];
   const errors = [];
   if (!dryRun) {
@@ -322,23 +385,19 @@ async function doFire(rule, ing, { now, key, eventsTopic, dryRun, log }) {
     const rest = actions.filter((x) => x.type !== 'ntfy_push');
     if (rest.length) {
       try {
-        await publishEncrypted(eventsTopic, key, {
+        // fire: E2 signed by cloud, recipients device + active webs
+        const wire = seal({
           type: 'fire', id: uuid(), ts: now, ruleId: rule.id, ruleName: rule.name || '',
           trigger: rule.trigger.type, ingredients: ing, actions: rest,
-        });
+        }, keys.sign, recipients(world));
+        await publishRaw(eventsTopic, wire);
       } catch (e) {
         errors.push('שליחה לטלפון נכשלה: ' + errorText(e));
       }
     }
   }
   const entry = makeEntry(rule, { ok: !errors.length, error: errors.length ? errors.join(' · ') : null, now });
-  if (!dryRun) {
-    try {
-      await publishEncrypted(eventsTopic, key, { type: 'history', id: uuid(), ts: now, entry });
-    } catch (e) {
-      log(`  publish history failed: ${e.message}`);
-    }
-  }
+  await publishHistory(entry, pub);
   entry._published = true;
   return entry;
 }
