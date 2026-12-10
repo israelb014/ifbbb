@@ -9,6 +9,14 @@ export const unb64u = (s) => Buffer.from(s, 'base64url');
 export const kidOf = (rawPub) => crypto.createHash('sha256').update(unb64uIf(rawPub)).digest().subarray(0, 8).toString('hex');
 function unb64uIf(x) { return typeof x === 'string' ? unb64u(x) : Buffer.from(x); }
 
+/** fingerprint = lowercase hex SHA-256 of the raw 32-byte Ed25519 device SIGN public key (64 hex chars). */
+export const fingerprintOf = (rawPub) => crypto.createHash('sha256').update(unb64uIf(rawPub)).digest('hex');
+/** Normalize user input: case-insensitive, every non-hex char stripped, must be exactly 64 hex. Returns null if invalid. */
+export function normFingerprint(input) {
+  const h = String(input ?? '').toLowerCase().replace(/[^0-9a-f]/g, '');
+  return h.length === 64 ? h : null;
+}
+
 const edPriv = (d, x) => crypto.createPrivateKey({ key: { kty: 'OKP', crv: 'Ed25519', d, x }, format: 'jwk' });
 const edPub = (x) => crypto.createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x }, format: 'jwk' });
 const xPriv = (d, x) => crypto.createPrivateKey({ key: { kty: 'OKP', crv: 'X25519', d, x }, format: 'jwk' });

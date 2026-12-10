@@ -2,7 +2,7 @@ name: release
 on:
   push:
     branches: [main]
-    paths-ignore: ['cloud/*.enc', 'cloud/device.pub', 'cloud/webs.json', '.github/workflows/pairing-reset.yml', 'cloud/keepalive.txt', '**.md', '.github/workflows/cloud.yml', '.github/workflows/keepalive.yml']
+    paths-ignore: ['cloud/*.enc', 'cloud/device.pub', 'cloud/webs.json', '.github/workflows/reset-pairing.yml', 'cloud/expected-device.json', 'cloud/keepalive.txt', '**.md', '.github/workflows/cloud.yml', '.github/workflows/keepalive.yml']
   workflow_dispatch:
 
 concurrency: { group: release, cancel-in-progress: false }

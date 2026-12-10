@@ -6,13 +6,13 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { seal, open, openSelfSigned, kidOf } from './crypto2.mjs';
+import { seal, open, openSelfSigned, kidOf, fingerprintOf } from './crypto2.mjs';
 import { poll, publishPlain, publishRaw } from './ntfy.mjs';
 import { fetchHebcal, holyIntervals, isHoly } from './hebcal.mjs';
 import { TRIGGERS, TriggerError } from './triggers.mjs';
 import { checkConditions, fill, sha256, uuid, withTimeout, HttpError, HOUR, fetchText, il } from './util.mjs';
 import {
-  loadCloudKeys, loadWorld, saveWorld, isKey, trustedSigners, recipients, emptyRules, infoEntry, tryResetConfirm,
+  loadCloudKeys, loadWorld, saveWorld, isKey, trustedSigners, recipients, emptyRules, infoEntry,
 } from './store.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -108,8 +108,9 @@ export function makeEntry(rule, { ok = true, error = null, test = false, now }) 
 
 // ---------- rules topic ----------
 /**
- * Apply the rules-topic messages (in ntfy order) to the world. Handles register (TOFU), webs (device only),
- * rules (device / active web), unregister (device only), reset_confirm (pending reset). Everything else is ignored.
+ * Apply the rules-topic messages (in ntfy order) to the world. Handles register (TOFU, or only the pinned fingerprint
+ * after reset-pairing), webs (device only), rules (device / active web), unregister (device only).
+ * Everything else (incl. the removed reset_request / reset_confirm) is ignored silently.
  * Returns stats; pushes history entries into `entries`.
  */
 export function applyRulesMessages(world, items, { now, log = () => {}, entries = [] }) {
@@ -123,8 +124,22 @@ export function applyRulesMessages(world, items, { now, log = () => {}, entries 
       const o = list[n].s2;
       if (!o) { st.rejected++; log('  rejected S2 message: bad self-signature'); continue; }
       if (validReg(o)) {
-        if (!world.device) {
-          // earliest by ntfy time, then ts
+        if (world.device) {
+          if (kidOf(o.sign) !== world.device.kid) foreign(world, kidOf(o.sign), { now, log, entries });
+        } else if (world.expected) {
+          // after reset-pairing: ONLY the pinned fingerprint may register
+          if (fingerprintOf(o.sign) === world.expected.fingerprint) {
+            world.device = { sign: o.sign, enc: o.enc, kid: kidOf(o.sign), registeredAt: now, regTs: o.ts };
+            world.expected = null;
+            st.registered = true;
+            st.reset = true;
+            log(`  device registered (pinned fingerprint matched): kid ${world.device.kid}`);
+            entries.push(infoEntry(RESET_DONE_TEXT, { now, uuid }));
+          } else {
+            foreign(world, kidOf(o.sign), { now, log, entries });
+          }
+        } else {
+          // trust on first use: earliest by ntfy time, then ts
           let best = list[n];
           for (let k = n + 1; k < list.length && (list[k].ev.time || 0) === (ev.time || 0); k++) {
             if (validReg(list[k].s2) && list[k].s2.ts < best.s2.ts) best = list[k];
@@ -134,20 +149,9 @@ export function applyRulesMessages(world, items, { now, log = () => {}, entries 
           st.registered = true;
           log(`  device registered: kid ${world.device.kid}`);
           if (best !== list[n] && kidOf(o.sign) !== world.device.kid) foreign(world, kidOf(o.sign), { now, log, entries });
-        } else if (kidOf(o.sign) !== world.device.kid) {
-          foreign(world, kidOf(o.sign), { now, log, entries });
-        }
-      } else if (o.type === 'reset_confirm') {
-        const r = tryResetConfirm(world, o, now);
-        if (r.ok) {
-          st.reset = true;
-          log(`  pairing reset accepted: new device kid ${world.device.kid}, all webs revoked`);
-          entries.push(infoEntry(RESET_DONE_TEXT, { now, uuid }));
-        } else {
-          log(`  reset_confirm rejected: ${r.reason}`);
         }
       }
-      continue; // reset_request is handled by reset.mjs
+      continue; // any other S2 (e.g. the removed reset_request / reset_confirm): ignored, nothing logged
     }
     if (body.startsWith('E2.')) {
       const r = open(body, trustedSigners(world), world.keys.enc);
@@ -178,9 +182,9 @@ export function applyRulesMessages(world, items, { now, log = () => {}, entries 
         log(`  device ${world.device.kid} unregistered — device.pub and webs.json removed, rules cleared`);
         world.device = null;
         world.webs = null;
+        world.expected = null;
         world.rulesSet = emptyRules();
         world.state.rules = {};
-        world.state.pendingReset = null;
         world.state.foreignKids = [];
         st.unregistered = true;
       }
@@ -219,23 +223,29 @@ export async function runOnce(opts = {}) {
   // 1. load (a v2 file that fails to verify/decrypt throws → exit 1; missing / v1 = empty)
   const world = await loadWorld(cloudDir, keys);
   const { state } = world;
-  if (state.pendingReset && now > state.pendingReset.expires) {
-    log('  pending pairing reset expired');
-    state.pendingReset = null;
-  }
   const history = world.history;
   const newEntries = []; // our own entries (also published)
 
   // 2. rules topic
   let rulesStats = null;
   try {
-    const r = await readTopic(rulesTopic, state.cursors.rules);
+    // A newly pinned device (reset-pairing) may have published its register BEFORE the reset ran, and an
+    // earlier run may already have moved the cursor past it → rescan the whole ntfy cache (~12 h) once.
+    let cursor = state.cursors.rules;
+    if (!world.device && world.expected && state.rescanFor !== world.expected.setAt) {
+      log('  pinned device pending — rescanning the rules topic cache (since=all)');
+      cursor = null;
+    }
+    const rescanFor = world.expected?.setAt;
+    const r = await readTopic(rulesTopic, cursor);
     rulesStats = applyRulesMessages(world, r.items, { now, log, entries: newEntries });
     state.cursors.rules = r.cursor;
+    if (world.device) delete state.rescanFor;
+    else if (world.expected && rescanFor === world.expected.setAt) state.rescanFor = rescanFor;
   } catch (e) {
     log(`  rules topic read failed: ${e.message}`);
   }
-  if (!world.device) log('  no device registered yet — nothing to evaluate');
+  if (!world.device) log(world.expected ? `  waiting for the pinned device (fingerprint ${world.expected.fingerprint}) — nothing to evaluate` : '  no device registered yet — nothing to evaluate');
 
   // 3. events topic → history (signed by cloud / device / active web, cloud is a recipient)
   try {

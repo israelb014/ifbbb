@@ -9,16 +9,21 @@
 //     (cloud_schedule daily at now-1 min → fires in the same cloud run that adopts it)
 //  3) waits for the cloud-signed `fire` event and verifies it with the receiver gate (cloud signature, fresh, unseen);
 //     checks that a replay of the same message and forged copies are rejected by the gate
-//  4) publishes the rules set without the test rule + `unregister` (E2 sealed to cloud, signed by the device)
+//  4) pairing reset: generates device B (saved as <device-keys file>.b.json, mode 600) and device C (ephemeral),
+//     publishes `register` for C and then B, prints `>>> dispatch reset-pairing fingerprint=<B fingerprint>` and polls
+//     device.pub (cache-busted, up to 10 min) until it shows B's kid; verifies it never showed C's kid
+//  5) publishes the rules set without the test rule + `unregister` (E2 sealed to cloud, signed by device B)
 //     → the cloud deletes device.pub and webs.json (so the real phone's registration is the first one again)
-// Without --local-run it only publishes and waits: dispatch one cloud run after step 2 and another after step 4.
+// Without --local-run it only publishes and waits: dispatch one cloud run after step 2, the reset-pairing workflow
+// (with the printed fingerprint) at step 4 and another cloud run after step 5. --local-run does all of it in-process.
 import { existsSync, readFileSync, writeFileSync, chmodSync, mkdtempSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { seal, open, parse, sign, selfSigned, genEd25519, genX25519, kidOf, b64u } from './crypto2.mjs';
+import { seal, open, parse, sign, selfSigned, genEd25519, genX25519, kidOf, b64u, fingerprintOf } from './crypto2.mjs';
 import { acceptEvent } from './gate.mjs';
 import { poll, publishRaw } from './ntfy.mjs';
 import { runOnce, messageBody } from './run.mjs';
+import { resetPairing } from './reset-pairing.mjs';
 import { expectedCloudPubs, loadCloudKeys, loadWorld } from './store.mjs';
 import { fetchHebcal, isHoly } from './hebcal.mjs';
 import { il, sleep, MIN, uuid, fetchRetry } from './util.mjs';
@@ -40,19 +45,19 @@ const TITLE = 'ifbbb בדיקת ענן';
 const cloudPub = expectedCloudPubs(process.env);
 const cloudKid = kidOf(cloudPub.sign);
 
-function deviceKeys() {
-  if (deviceKeysFile && existsSync(deviceKeysFile)) {
-    const j = JSON.parse(readFileSync(deviceKeysFile, 'utf8'));
-    console.log(`device keys loaded from ${deviceKeysFile}`);
+function deviceKeys(file = deviceKeysFile, label = 'device') {
+  if (file && existsSync(file)) {
+    const j = JSON.parse(readFileSync(file, 'utf8'));
+    console.log(`${label} keys loaded from ${file}`);
     return j;
   }
-  const k = { sign: genEd25519(), enc: genX25519(), createdAt: new Date().toISOString(), note: 'ifbbb e2e test device' };
-  if (deviceKeysFile) {
-    writeFileSync(deviceKeysFile, JSON.stringify(k, null, 1) + '\n', { mode: 0o600 });
-    chmodSync(deviceKeysFile, 0o600);
-    console.log(`device keys generated and saved to ${deviceKeysFile} (mode 600)`);
+  const k = { sign: genEd25519(), enc: genX25519(), createdAt: new Date().toISOString(), note: `ifbbb e2e test ${label}` };
+  if (file) {
+    writeFileSync(file, JSON.stringify(k, null, 1) + '\n', { mode: 0o600 });
+    chmodSync(file, 0o600);
+    console.log(`${label} keys generated and saved to ${file} (mode 600)`);
   } else {
-    console.log('device keys generated (ephemeral)');
+    console.log(`${label} keys generated (ephemeral)`);
   }
   return k;
 }
@@ -102,12 +107,22 @@ async function main() {
   const dev = deviceKeys();
   const devKid = kidOf(dev.sign.pub);
   console.log(`test device kid ${devKid}, cloud sign kid ${cloudKid}`);
-  const result = { registered: false, rulesAccepted: false, fireVerified: false, pushReceived: false, replayRejected: false, forgedRejected: false, unregistered: false };
+  const result = {
+    registered: false, rulesAccepted: false, fireVerified: false, pushReceived: false, replayRejected: false, forgedRejected: false,
+    resetAccepted: false, foreignRejected: false, unregistered: false,
+  };
 
   const existing = await readDevicePub();
   if (existing && existing.kid !== devKid) {
     console.error(`FAIL: the cloud already has another device registered (kid ${existing.kid}). e2e needs a cloud without a device.`);
     process.exit(1);
+  }
+  if (!localRun && !existing) {
+    const ex = await fetchRetry(`${RAW}/expected-device.json?cb=${Date.now()}`, { headers: { 'cache-control': 'no-cache' } }, { timeoutMs: 15_000, retries: 1 }).catch(() => null);
+    if (ex) {
+      console.error('FAIL: the cloud is waiting for a pinned device (cloud/expected-device.json exists) — TOFU registration of the test device would be rejected.');
+      process.exit(1);
+    }
   }
 
   // 2) register + rules
@@ -124,7 +139,7 @@ async function main() {
     ],
     createdAt: now, updatedAt: now, lastRunAt: null, runCount: 0,
   };
-  const rulesSet = (rules, ts) => seal({ v: 2, type: 'rules', id: uuid(), ts, from: 'android', rules, buttons: [] }, dev.sign, [cloudPub.enc, dev.enc.pub]);
+  const rulesSet = (rules, ts, d = dev) => seal({ v: 2, type: 'rules', id: uuid(), ts, from: 'android', rules, buttons: [] }, d.sign, [cloudPub.enc, d.enc.pub]);
   await publishRaw(rulesTopic, rulesSet([testRule], now));
   console.log(`published register + rules set with test rule ${ruleId} (cloud_schedule daily ${il(now - MIN).time} Israel)`);
   if (!localRun) console.log('>>> dispatch cloud run #1 now (register + adopt rules + fire)');
@@ -186,10 +201,46 @@ async function main() {
   }
   console.log(result.pushReceived ? 'FOUND plain push' : 'MISSING plain push');
 
-  // 4) remove the test rule + unregister
-  await publishRaw(rulesTopic, rulesSet([], Date.now() + 1));
-  await publishRaw(rulesTopic, seal({ type: 'unregister', id: uuid(), ts: Date.now() + 2 }, dev.sign, [cloudPub.enc]));
-  console.log('published rules set without the test rule + unregister');
+  // 4) pairing reset: pin device B by fingerprint; device C (published first) must be rejected
+  const devB = deviceKeys(deviceKeysFile ? deviceKeysFile + '.b.json' : null, 'device B');
+  const devC = deviceKeys(null, 'device C');
+  const kidB = kidOf(devB.sign.pub), kidC = kidOf(devC.sign.pub), fpB = fingerprintOf(devB.sign.pub);
+  console.log(`device B kid ${kidB}, device C kid ${kidC}`);
+  await publishRaw(rulesTopic, selfSigned({ type: 'register', id: uuid(), ts: Date.now(), sign: devC.sign.pub, enc: devC.enc.pub }, devC.sign));
+  await sleep(1500);
+  await publishRaw(rulesTopic, selfSigned({ type: 'register', id: uuid(), ts: Date.now(), sign: devB.sign.pub, enc: devB.enc.pub }, devB.sign));
+  console.log('published register for device C, then device B');
+  let sawC = false;
+  if (localRun) {
+    console.log(`-- local reset-pairing (fingerprint ${fpB})`);
+    await resetPairing({ fingerprint: fpB, cloudDir, keys: cloudKeys, log: (...a) => console.log('   ', ...a) });
+    for (let i = 0; i < 5 && !result.resetAccepted; i++) {
+      await sleep(4000);
+      await localWorker('after reset-pairing');
+      const dp = await readDevicePub();
+      if (dp?.kid === kidC) sawC = true;
+      result.resetAccepted = dp?.kid === kidB;
+    }
+  } else {
+    console.log(`>>> dispatch reset-pairing fingerprint=${fpB}`);
+    const d = Date.now() + 10 * MIN; // raw.githubusercontent caches up to ~5 min
+    while (Date.now() < d && !result.resetAccepted) {
+      await sleep(20_000);
+      const dp = await readDevicePub();
+      if (dp?.kid === kidC) sawC = true;
+      result.resetAccepted = dp?.kid === kidB;
+      process.stdout.write(`waiting for device.pub to show device B… (${dp === undefined ? 'unknown' : dp ? `kid ${dp.kid}` : 'absent'}, ${Math.round((d - Date.now()) / 1000)}s left)\n`);
+    }
+  }
+  result.foreignRejected = result.resetAccepted && !sawC;
+  console.log(result.resetAccepted ? `device.pub shows device B (${kidB})` : 'device.pub never showed device B');
+  if (sawC) console.log(`device.pub showed device C (${kidC}) — non-matching device was accepted (bad)`);
+
+  // 5) remove the test rule + unregister (signed by the device registered now)
+  const last = result.resetAccepted ? devB : dev;
+  await publishRaw(rulesTopic, rulesSet([], Date.now() + 1, last));
+  await publishRaw(rulesTopic, seal({ type: 'unregister', id: uuid(), ts: Date.now() + 2 }, last.sign, [cloudPub.enc]));
+  console.log(`published rules set without the test rule + unregister (signed by ${result.resetAccepted ? 'device B' : 'device A'})`);
   if (localRun) {
     for (let i = 0; i < 5 && !result.unregistered; i++) {
       await sleep(4000);
@@ -200,7 +251,7 @@ async function main() {
     }
   } else {
     console.log('>>> dispatch cloud run #2 now (unregister)');
-    const d2 = Date.now() + minutes * MIN;
+    const d2 = Date.now() + Math.max(minutes, 10) * MIN;
     while (Date.now() < d2 && !result.unregistered) {
       await sleep(20_000);
       const dp = await readDevicePub();
@@ -214,6 +265,7 @@ async function main() {
   const lines = [
     ['registered', result.registered], ['rules accepted', result.rulesAccepted], ['fire received + verified', result.fireVerified],
     ['plain push received', result.pushReceived], ['replay rejected', result.replayRejected], ['forged rejected', result.forgedRejected],
+    ['reset-pairing accepted matching device', result.resetAccepted], ['non-matching device rejected', result.foreignRejected],
     ['unregistered (device.pub gone)', result.unregistered],
   ];
   for (const [n, v] of lines) console.log(`${v ? 'PASS' : 'FAIL'}  ${n}`);

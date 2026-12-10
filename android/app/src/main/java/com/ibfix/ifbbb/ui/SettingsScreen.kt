@@ -92,7 +92,7 @@ fun SettingsScreen(nav: NavController) {
             Divider()
             SettingRow("cloudclock", "ענן", cloudText(cloud), trailing = { CloudChip(cloud.configured, cloud.connected, cloud.registration) })
             Divider()
-            SettingRow("refresh", "אפס זיווג", "אחרי התקנה מחדש או החלפת טלפון", onClick = { nav.navigate(Routes.RESET) })
+            SettingRow("refresh", "זיווג מחדש", "טביעת האצבע של המכשיר, אחרי התקנה מחדש או החלפת טלפון", onClick = { nav.navigate(Routes.REPAIR) })
         }
 
         SectionLabel("אמינות")
@@ -135,7 +135,7 @@ fun SettingsScreen(nav: NavController) {
 
 private fun cloudText(s: com.ibfix.ifbbb.CloudStatus): String = when {
     !s.configured -> "לא מוגדר בגרסה הזו"
-    s.registration == com.ibfix.ifbbb.Registration.OTHER_DEVICE -> "מכשיר אחר רשום — אפס זיווג"
+    s.registration == com.ibfix.ifbbb.Registration.OTHER_DEVICE -> "מכשיר אחר רשום — ראה זיווג מחדש"
     else -> buildString {
         append(if (s.registration == com.ibfix.ifbbb.Registration.REGISTERED) "רשום בענן" else "ממתין לרישום")
         append(if (s.connected) " · מחובר" else " · מנותק")

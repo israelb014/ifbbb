@@ -1,13 +1,13 @@
 // Security v2 unit tests (offline: in-process fake ntfy, temp dirs inside cloud/, removed afterwards).
-import { readFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, existsSync, mkdtempSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  seal, open, selfSigned, openSelfSigned, kidOf, genEd25519, genX25519, b64u, unb64u, parse,
+  seal, open, selfSigned, openSelfSigned, kidOf, genEd25519, genX25519, b64u, unb64u, parse, fingerprintOf, normFingerprint,
 } from './crypto2.mjs';
 import { acceptEvent } from './gate.mjs';
 import { startFakeNtfy } from './fakentfy.mjs';
-import { loadCloudKeys, makeKeys, resetCode, tryResetConfirm, loadWorld } from './store.mjs';
+import { loadCloudKeys, makeKeys, loadWorld } from './store.mjs';
 import { il, MIN, uuid } from './util.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -28,6 +28,18 @@ export async function runV2Tests(ok, eq) {
     const r = open(v.wire, trusted, K[v.openAs]);
     const got = r.ok ? 'ok' : r.reason;
     ok(got === v.expect && (!v.plaintext || JSON.stringify(r.obj) === JSON.stringify(v.plaintext)), `vector ${name}`, got === v.expect ? '' : `got ${got} want ${v.expect}`);
+  }
+
+  // fingerprints
+  {
+    const F = V.fingerprints;
+    const vec = Object.entries(F).filter(([k]) => k !== '_');
+    const allMatch = vec.every(([x, fp]) => fingerprintOf(K[x].pub) === fp);
+    const fp = F.deviceSign;
+    const spaced = fp.toUpperCase().match(/.{4}/g).join(' ');
+    const norm = normFingerprint(spaced) === fp && normFingerprint(`  ${fp.slice(0, 20)}-${fp.slice(20)}\n`) === fp && normFingerprint(fp) === fp;
+    const bad = [fp.slice(0, 63), fp + '0', '', null, 'zz'.repeat(32)].every((x) => normFingerprint(x) === null);
+    ok(vec.length >= 1 && allMatch && norm && bad, 'fingerprint vectors', allMatch ? '' : vec.map(([x]) => `${x}=${fingerprintOf(K[x].pub)}`).join(' '));
   }
 
   // cloud keys
@@ -93,7 +105,7 @@ export async function runV2Tests(ok, eq) {
   process.env.NTFY_BASE = ntfy.base;
   const tmpRoot = mkdtempSync(path.resolve(HERE, '../.tmp-selftest-'));
   const { runOnce } = await import('./run.mjs');
-  const { runReset } = await import('./reset.mjs');
+  const { resetPairing } = await import('./reset-pairing.mjs');
   const { publishRaw, poll } = await import('./ntfy.mjs');
   let n = 0;
   const env = () => {
@@ -238,72 +250,125 @@ export async function runV2Tests(ok, eq) {
       ok(still && gone && readDev(U)?.kid === V.kids.attackerSign, 'unregister only by registered device', `kept=${still} removed=${gone}`);
     }
 
-    // pairing reset
+    // pairing reset: the old code-based reset_request / reset_confirm are ignored completely
     {
-      const N = { s: genEd25519(), e: genX25519() }, X = { s: genEd25519(), e: genX25519() };
-      const req = (k) => selfSigned({ type: 'reset_request', id: uuid(), ts: Date.now(), sign: k.s.pub, enc: k.e.pub }, k.s);
-      const conf = (k, code, kk = k) => selfSigned({ type: 'reset_confirm', id: uuid(), ts: Date.now(), sign: k.s.pub, enc: kk.e.pub, code }, k.s);
-      const fast = { keys: cloud, waitMin: 0.02, totalMin: 0.04, pollSec: 0.2, log: (...a) => quiet.push(a.join(' ')) };
-
-      // unit: code format + direct checks
-      const w = { keys: cloud, state: { pendingReset: { kid: kidOf(N.s.pub), sign: N.s.pub, enc: N.e.pub, armedAt: 1000, expires: 1000 + 30 * MIN }, foreignKids: [] }, webs: null, device: null };
-      const code = resetCode(cloud.sign.priv, kidOf(N.s.pub), 1000);
-      ok(/^[A-Z2-7]{4}-[A-Z2-7]{4}$/.test(code), 'reset code format XXXX-XXXX', code);
-      const wrong = code.startsWith('A') ? 'B' + code.slice(1) : 'A' + code.slice(1);
-      const t1 = tryResetConfirm(w, openSelfSigned(conf(N, wrong)), 2000);
-      const t2 = tryResetConfirm(w, openSelfSigned(conf(X, code, N)), 2000);
-      const t3 = tryResetConfirm(w, openSelfSigned(conf(N, code)), 1000 + 31 * MIN);
-      ok(t1.reason === 'wrong-code', 'reset: wrong code rejected', t1.reason);
-      ok(t2.reason === 'wrong-kid', 'reset: code for kid A used by kid B rejected', t2.reason);
-      ok(t3.reason === 'expired', 'reset: expired code rejected', t3.reason);
-
-      // two requesting kids → no code
-      const R2 = env();
-      await publishRaw(R2.rt, req(N));
-      await publishRaw(R2.rt, req(X));
-      let gotCode = null;
-      const r2 = await runReset({ ...fast, cloudDir: R2.dir, rulesTopic: R2.rt, onCode: (c) => { gotCode = c; } });
-      ok(r2.status === 'multiple' && !gotCode, 'reset: two requesting kids → no code', r2.status);
-
-      // full flow through reset.mjs: wrong code + other kid first, then valid
       const R = env();
       await publishRaw(R.rt, register(devS, devE));
       await publishRaw(R.rt, websMsg(devS, [web()]));
       await runAt(R);
-      await publishRaw(R.rt, req(N));
-      const r = await runReset({
-        ...fast, cloudDir: R.dir, rulesTopic: R.rt, totalMin: 0.1,
-        onCode: async (c) => {
-          const bad = c.startsWith('A') ? 'B' + c.slice(1) : 'A' + c.slice(1);
-          await publishRaw(R.rt, conf(N, bad));
-          await publishRaw(R.rt, conf(X, c, N));
-          await publishRaw(R.rt, conf(N, c.toLowerCase()));
-        },
-      });
-      const wj = JSON.parse(readFileSync(path.join(R.dir, 'webs.json'), 'utf8'));
-      const wr = await world(R);
-      ok(r.status === 'reset' && readDev(R)?.kid === kidOf(N.s.pub) && wj.webs.every((x) => x.revoked) &&
-        wr.history.some((h) => h.triggerLabel === 'הזיווג אופס') && quiet.some((l) => /wrong-code/.test(l)) && quiet.some((l) => /wrong-kid/.test(l)),
-      'reset: valid reset works (reset.mjs), wrong ones rejected first', r.status);
+      const N = { s: genEd25519(), e: genX25519() };
+      const files0 = readdirSync(R.dir).sort();
+      const dev0 = readFileSync(path.join(R.dir, 'device.pub'), 'utf8');
+      await publishRaw(R.rt, selfSigned({ type: 'reset_request', id: uuid(), ts: Date.now(), sign: N.s.pub, enc: N.e.pub }, N.s));
+      await publishRaw(R.rt, selfSigned({ type: 'reset_confirm', id: uuid(), ts: Date.now(), sign: N.s.pub, enc: N.e.pub, code: 'ABCD-EFGH' }, N.s));
+      // capture everything the run prints (default logger = console)
+      const out = [];
+      const orig = { log: console.log, error: console.error, warn: console.warn, info: console.info, so: process.stdout.write, se: process.stderr.write };
+      const grab = (...a) => { out.push(a.map(String).join(' ')); };
+      console.log = console.error = console.warn = console.info = grab;
+      process.stdout.write = (c, ...r) => { out.push(String(c)); return true; };
+      process.stderr.write = (c, ...r) => { out.push(String(c)); return true; };
+      try {
+        res = await runOnce({ cloudDir: R.dir, keys: cloud, rulesTopic: R.rt, eventsTopic: R.et, hebcalItems: [] });
+      } finally {
+        Object.assign(console, { log: orig.log, error: orig.error, warn: orig.warn, info: orig.info });
+        process.stdout.write = orig.so;
+        process.stderr.write = orig.se;
+      }
+      const text = out.join('\n');
+      const st = (await world(R)).state;
+      const codeLike = /\b[A-Z2-7]{4}-[A-Z2-7]{4}\b/.test(text) || /code|reset/i.test(text);
+      const pending = Object.keys(st).some((k) => /pending|reset/i.test(k));
+      ok(readFileSync(path.join(R.dir, 'device.pub'), 'utf8') === dev0 && JSON.stringify(readdirSync(R.dir).sort()) === JSON.stringify(files0) &&
+        !pending && !codeLike && out.length > 0 && !res.rulesStats.reset && res.entries.length === 0,
+      'reset request from the app is ignored', codeLike ? `output: ${text.slice(0, 300)}` : `files=${readdirSync(R.dir)} state=${Object.keys(st)}`);
+    }
 
-      // timeout → pending saved → regular run accepts the confirm
-      const P = env();
-      await publishRaw(P.rt, register(devS, devE));
-      await runAt(P);
-      await publishRaw(P.rt, req(X));
-      let pc = null;
-      const rp = await runReset({ ...fast, cloudDir: P.dir, rulesTopic: P.rt, onCode: (c) => { pc = c; } });
-      await publishRaw(P.rt, conf(N, pc)); // other key with X's code → rejected
-      res = await runAt(P);
-      const kept = readDev(P)?.kid === V.kids.deviceSign;
-      await publishRaw(P.rt, conf(X, pc));
-      res = await runAt(P);
-      ok(rp.status === 'pending' && kept && readDev(P)?.kid === kidOf(X.s.pub) && res.entries.some((h) => h.triggerLabel === 'הזיווג אופס'),
-        'reset: regular run accepts reset_confirm while pending');
-      // after reset the old device's rules are no longer trusted
-      await publishRaw(P.rt, rulesMsg(devS, [rule('olddev')], Date.now() + 10));
-      res = await runAt(P);
-      ok(!res.rulesSet.rules.some((x) => x.id === 'olddev'), 'reset: old device no longer trusted');
+    // reset-pairing: invalid input
+    {
+      const I = env();
+      await publishRaw(I.rt, register(devS, devE));
+      await runAt(I);
+      const files0 = readdirSync(I.dir).sort();
+      const bad = ['', 'not a fingerprint', V.fingerprints.deviceSign.slice(0, 63), V.fingerprints.deviceSign + 'a', undefined];
+      const errs = [];
+      for (const fp of bad) {
+        try { await resetPairing({ fingerprint: fp ?? '', cloudDir: I.dir, keys: cloud, log: () => {} }); errs.push('accepted'); } catch (e) { errs.push(e.name === 'Error' && /invalid fingerprint/.test(e.message) ? 'ok' : e.message); }
+      }
+      // CLI: exit 1, input not echoed, nothing changed
+      const { spawnSync } = await import('node:child_process');
+      const secretish = 'S3CRETvalue-not-hex-' + 'x'.repeat(10);
+      const cli = spawnSync(process.execPath, [path.join(HERE, 'reset-pairing.mjs')], {
+        env: { ...process.env, FINGERPRINT: secretish, CLOUD_DIR: I.dir, CLOUD_SIGN_PRIV: K.cloudSign.priv, CLOUD_ENC_PRIV: K.cloudEnc.priv, CLOUD_SIGN_PUB: K.cloudSign.pub, CLOUD_ENC_PUB: K.cloudEnc.pub },
+        encoding: 'utf8',
+      });
+      const cliOut = (cli.stdout || '') + (cli.stderr || '');
+      ok(errs.every((x) => x === 'ok') && cli.status === 1 && !cliOut.includes('S3CRET') && /invalid fingerprint/.test(cliOut) &&
+        readDev(I)?.kid === V.kids.deviceSign && JSON.stringify(readdirSync(I.dir).sort()) === JSON.stringify(files0),
+      'invalid fingerprint input rejected', `${errs.join(',')} exit=${cli.status} out=${cliOut.trim().slice(0, 120)}`);
+    }
+
+    // reset-pairing: a register with another fingerprint is rejected (even if it is the earliest)
+    {
+      const M = env();
+      await publishRaw(M.rt, register(devS, devE));
+      await publishRaw(M.rt, websMsg(devS, [web()]));
+      await publishRaw(M.rt, rulesMsg(devS, [rule('keep')]));
+      await runAt(M);
+      await publishRaw(M.rt, register(attS, attE)); // foreign while a device is registered
+      await runAt(M);
+      const N = { s: genEd25519(), e: genX25519() };
+      await resetPairing({ fingerprint: fingerprintOf(N.s.pub), cloudDir: M.dir, keys: cloud, log: () => {} });
+      const pinned = !existsSync(path.join(M.dir, 'device.pub')) && existsSync(path.join(M.dir, 'expected-device.json'));
+      await publishRaw(M.rt, register(attS, attE));
+      await publishRaw(M.rt, register(devS, devE)); // the old device too
+      res = await runAt(M);
+      const errsA = res.entries.filter((x) => !x.ok).length; // attacker + old device: one each
+      await publishRaw(M.rt, register(attS, attE));
+      res = await runAt(M);
+      const errsB = res.entries.filter((x) => !x.ok).length;
+      const rw = readFileSync(path.join(M.dir, 'rules.enc'), 'utf8').trim();
+      const oldDevOpen = open(rw, { [cloud.signKid]: cloud.sign.pub }, devE).reason;
+      const oldWebOpen = open(rw, { [cloud.signKid]: cloud.sign.pub }, webE).reason;
+      const wr = await world(M);
+      ok(pinned && !existsSync(path.join(M.dir, 'device.pub')) && existsSync(path.join(M.dir, 'expected-device.json')) &&
+        errsA === 2 && errsB === 0 && oldDevOpen === 'not-recipient' && oldWebOpen === 'not-recipient' && wr.rulesSet.rules[0]?.id === 'keep',
+      'registration with non-matching fingerprint rejected', `pinned=${pinned} errs=${errsA}/${errsB} oldDev=${oldDevOpen} oldWeb=${oldWebOpen}`);
+    }
+
+    // reset-pairing: matching fingerprint accepted — register published BEFORE the reset, already passed by the cursor
+    {
+      const G = env();
+      await publishRaw(G.rt, register(devS, devE));
+      await publishRaw(G.rt, websMsg(devS, [web()]));
+      await publishRaw(G.rt, rulesMsg(devS, [rule('keep')]));
+      await runAt(G);
+      const N = { s: genEd25519(), e: genX25519() }, X = { s: genEd25519(), e: genX25519() };
+      await publishRaw(G.rt, register(X.s, X.e)); // non-matching first
+      await publishRaw(G.rt, register(N.s, N.e)); // the new phone, before the reset
+      res = await runAt(G); // both seen as foreign while the old device is registered; cursor moves past them
+      const cursorMoved = (await world(G)).state.cursors.rules?.t > 0;
+      const r = await resetPairing({ fingerprint: fingerprintOf(N.s.pub).toUpperCase().match(/.{4}/g).join(' '), cloudDir: G.dir, keys: cloud, log: () => {} });
+      const ex = JSON.parse(readFileSync(path.join(G.dir, 'expected-device.json'), 'utf8'));
+      const wj = JSON.parse(readFileSync(path.join(G.dir, 'webs.json'), 'utf8'));
+      res = await runAt(G);
+      const accepted = readDev(G)?.kid === kidOf(N.s.pub) && !existsSync(path.join(G.dir, 'expected-device.json'));
+      // the new device's webs list (ts newer than 0) is accepted; old device's messages are untrusted now
+      await publishRaw(G.rt, websMsg(N.s, [web()]));
+      await publishRaw(G.rt, register(X.s, X.e));
+      await publishRaw(G.rt, register(devS, devE));
+      await tick();
+      await publishRaw(G.rt, rulesMsg(devS, [rule('olddev')], Date.now() + 10));
+      const res2 = await runAt(G);
+      const wr = await world(G);
+      const rw = readFileSync(path.join(G.dir, 'rules.enc'), 'utf8').trim();
+      ok(cursorMoved && r.fingerprint === fingerprintOf(N.s.pub) && ex.fingerprint === r.fingerprint && Number.isFinite(ex.setAt) &&
+        wj.ts === 0 && wj.webs.every((w) => w.revoked) && accepted && res.entries.some((h) => h.triggerLabel === 'הזיווג אופס') &&
+        readDev(G)?.kid === kidOf(N.s.pub) && !existsSync(path.join(G.dir, 'expected-device.json')) &&
+        wr.webs.webs.some((w) => !w.revoked) && !wr.rulesSet.rules.some((x) => x.id === 'olddev') && wr.rulesSet.rules[0]?.id === 'keep' &&
+        open(rw, { [cloud.signKid]: cloud.sign.pub }, N.e).ok && open(rw, { [cloud.signKid]: cloud.sign.pub }, devE).reason === 'not-recipient' &&
+        res2.entries.filter((x) => !x.ok).length === 0,
+      'matching fingerprint registration accepted', `cursorMoved=${cursorMoved} accepted=${accepted} dev=${readDev(G)?.kid}`);
     }
   } finally {
     process.env.NTFY_BASE = prevBase;

@@ -19,6 +19,8 @@ import javax.crypto.spec.GCMParameterSpec
 /** The phone's own identity (SPEC Security v2 "device"): Ed25519 signing + X25519 encryption. */
 class DeviceIdentity(val sign: KeyPair25519, val enc: KeyPair25519) {
     val kid: String get() = Crypto2.kidOf(sign.pub)
+    /** Lowercase hex SHA-256 of the raw sign public key (what the owner gives the "reset-pairing" workflow). */
+    val fingerprint: String get() = Crypto2.fingerprintOf(sign.pub)
     override fun toString() = "DeviceIdentity(kid=$kid)"
 }
 
@@ -32,6 +34,9 @@ class DeviceKeys(private val repo: Repo) {
     @Volatile private var cached: DeviceIdentity? = null
 
     fun cachedOrNull(): DeviceIdentity? = cached
+
+    /** This phone's device-key fingerprint (64 lowercase hex). */
+    suspend fun fingerprint(): String = get().fingerprint
 
     suspend fun get(): DeviceIdentity = cached ?: mutex.withLock {
         cached ?: (load() ?: create()).also { cached = it }
@@ -50,7 +55,7 @@ class DeviceKeys(private val repo: Repo) {
             DeviceIdentity(KeyPair25519(ss, Crypto2.edPubFromPriv(ss)), KeyPair25519(es, Crypto2.xPubFromPriv(es)))
         } catch (e: Exception) {
             // Keystore key gone (restored backup / new phone) or corrupted record: a new identity is created;
-            // the user then resets pairing from Settings.
+            // the repo owner then re-pairs it with the "reset-pairing" workflow and its fingerprint.
             Log.w("ifbbb", "device keys unreadable, creating new identity (${e.javaClass.simpleName})")
             null
         }

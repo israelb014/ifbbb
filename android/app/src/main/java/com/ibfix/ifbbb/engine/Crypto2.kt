@@ -57,6 +57,13 @@ object Crypto2 {
     /** kid = hex of first 8 bytes of SHA-256(raw 32-byte public key). */
     fun kidOf(pubB64: String): String = kidOfRaw(unb64u(pubB64))
 
+    /** Device fingerprint = lowercase hex SHA-256 of the raw Ed25519 SIGN public key (64 hex chars). */
+    fun fingerprintOf(signPubB64: String): String =
+        MessageDigest.getInstance("SHA-256").digest(unb64u(signPubB64)).joinToString("") { "%02x".format(it) }
+
+    /** Display form: 16 groups of 4 hex separated by single spaces. */
+    fun formatFingerprint(fp: String): String = fp.lowercase().chunked(4).joinToString(" ")
+
     fun randomBytes(n: Int) = ByteArray(n).also { rnd.nextBytes(it) }
 
     fun genEd25519(): KeyPair25519 {

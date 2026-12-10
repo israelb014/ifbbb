@@ -1,31 +1,41 @@
-name: pairing-reset
-# Run manually after reinstalling the Android app and tapping "אפס זיווג".
-# The log prints a reset code bound to the requesting device key (useless for any other key).
-on: workflow_dispatch
+name: reset-pairing
+# After reinstalling the Android app: run with the fingerprint shown on the app's pairing screen.
+# The cloud then accepts ONLY a device whose signing key has exactly this fingerprint. Nothing secret is logged.
+on:
+  workflow_dispatch:
+    inputs:
+      fingerprint:
+        description: 'Device fingerprint from the app (64 hex chars, spaces allowed)'
+        required: true
+        type: string
 concurrency: { group: cloud, cancel-in-progress: false }
 permissions: { contents: write }
 jobs:
   reset:
+    if: github.actor == github.repository_owner
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
       - run: npm ci --omit=dev --no-audit --no-fund
         working-directory: cloud
-      - name: Wait for reset request, print code, wait for confirm
+      - name: Pin next device + process pending registration
         env:
+          FINGERPRINT: ${{ inputs.fingerprint }}
           CLOUD_SIGN_PRIV: ${{ secrets.CLOUD_SIGN_PRIV }}
           CLOUD_ENC_PRIV: ${{ secrets.CLOUD_ENC_PRIV }}
           IFBBB_RULES_TOPIC: ${{ secrets.IFBBB_RULES_TOPIC }}
           IFBBB_EVENTS_TOPIC: ${{ secrets.IFBBB_EVENTS_TOPIC }}
-        run: node cloud/worker/reset.mjs
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node cloud/worker/reset-pairing.mjs
+          timeout 360 node cloud/worker/run.mjs
       - name: Commit
-        if: always()
         run: |
           git config user.name "ifbbb-cloud"; git config user.email "ifbbb-cloud@users.noreply.github.com"
           git add -A cloud/
           git diff --cached --quiet && exit 0
-          git commit -qm "cloud: pairing reset"
+          git commit -qm "cloud: reset pairing"
           for i in 1 2 3 4 5; do git push && exit 0; sleep $((i*3)); git pull --rebase -q; done; exit 1

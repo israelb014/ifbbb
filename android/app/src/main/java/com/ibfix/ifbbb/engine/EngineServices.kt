@@ -237,9 +237,7 @@ class EngineServices(ctx: Context, private val repo: Repo) : AppServices {
     }
     override suspend fun revokeWeb(kid: String) = cloud.revokeWeb(kid)
     override suspend fun republishCloud() { cloud.publishRules() }
-    override suspend fun deviceKid(): String = cloud.deviceKid()
-    override suspend fun requestPairingReset(): Boolean = cloud.requestReset()
-    override suspend fun confirmPairingReset(code: String): Boolean = cloud.confirmReset(code)
+    override suspend fun deviceFingerprint(): String = cloud.fingerprint()
     override suspend fun refreshRegistration(): String = cloud.refreshRegistration()
 
     override val update: StateFlow<UpdateInfo?> get() = updater.update

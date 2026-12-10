@@ -163,5 +163,11 @@
    "wire": "S2.eyJ0eXBlIjoicmVnaXN0ZXIiLCJpZCI6ImJiYmJiYmJiLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMSIsInRzIjoxNzk2OTAwMDAwMDAwLCJzaWduIjoiQlpORjNJakM3YzA5NkFUQlMzMnB5OHpIdnRqQ1FmUjF2RGtBd3liR2dqTSIsImVuYyI6InAta3hKSDRoWjhUc2xjclhVT0JQZDNGMkxyM29FWkdfVHNRN1ZBT19aQmMifQ.XbztDjoodfDdDqhnEHGl1DIhhnHYKmhG1KIb4p5oweK_BK_64SWNG-JKNL9TI0f74UgxFgCo7T6SmYBf_HY-BQ",
    "expect": "ok"
   }
+ },
+ "fingerprints": {
+  "_": "fingerprint = lowercase hex SHA-256 of the raw Ed25519 device SIGN public key (64 hex chars). Display: 16 groups of 4 separated by spaces. Input: case-insensitive, all non-hex chars stripped, must be exactly 64 hex.",
+  "deviceSign": "aeabdd1fd5ed9ccad282e1d8be0013d2b2f3226acc5e0bbdb1b25bc526e5d1ff",
+  "attackerSign": "e404e2c071c35536e5b9741ce6fc021112590aef4b8800bcd05a1b5012a632a2",
+  "webSign": "1331b92d5f119566789dedde2c652395f02ff1d79ff61b1e86dc3faad317d1a3"
  }
 }

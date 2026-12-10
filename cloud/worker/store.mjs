@@ -3,13 +3,12 @@
 import { readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { createHmac } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { edPubFromPriv, xPubFromPriv, kidOf, unb64u, seal, open, parse } from './crypto2.mjs';
+import { edPubFromPriv, xPubFromPriv, kidOf, unb64u, seal, open, parse, normFingerprint } from './crypto2.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_KEYS_PATH = path.resolve(HERE, '../../shared/cloud-keys.json');
-export const RESET_TTL_MS = 30 * 60_000;
+export const EXPECTED_FILE = 'expected-device.json';
 
 /** base64url raw 32-byte key? */
 export function isKey(s) {
@@ -47,24 +46,6 @@ export function loadCloudKeys(env = process.env) {
 export function makeKeys(sign, enc) {
   return { sign, enc, signKid: kidOf(sign.pub), encKid: kidOf(enc.pub) };
 }
-
-// ---------- pairing reset code ----------
-const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-function base32(buf) {
-  let bits = 0, val = 0, out = '';
-  for (const b of buf) {
-    val = (val << 8) | b; bits += 8;
-    while (bits >= 5) { out += B32[(val >>> (bits - 5)) & 31]; bits -= 5; }
-  }
-  if (bits > 0) out += B32[(val << (5 - bits)) & 31];
-  return out;
-}
-/** code = first 8 chars of base32(HMAC-SHA256(key = CLOUD_SIGN_PRIV raw, "ifbbb-reset|"+kid+"|"+armedAt)), XXXX-XXXX */
-export function resetCode(signPriv, kid, armedAt) {
-  const c = base32(createHmac('sha256', unb64u(signPriv)).update(`ifbbb-reset|${kid}|${armedAt}`).digest()).slice(0, 8);
-  return c.slice(0, 4) + '-' + c.slice(4);
-}
-export const normCode = (s) => String(s || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
 
 // ---------- files ----------
 async function readJsonFile(f) {
@@ -120,13 +101,18 @@ export function recipients(world, { cloud = false } = {}) {
 }
 
 export const emptyRules = () => ({ v: 2, type: 'rules', id: null, ts: 0, from: null, rules: [], buttons: [] });
-export const emptyState = () => ({ cursors: { rules: null, events: null }, rules: {}, pendingReset: null, foreignKids: [] });
+export const emptyState = () => ({ cursors: { rules: null, events: null }, rules: {}, foreignKids: [] });
 
 /** Load everything into a mutable "world". */
 export async function loadWorld(cloudDir, keys) {
   const device = await readJsonFile(path.join(cloudDir, 'device.pub'));
   if (device && (!isKey(device.sign) || !isKey(device.enc) || device.kid !== kidOf(device.sign))) throw new Error('device.pub is invalid');
   const webs = await readJsonFile(path.join(cloudDir, 'webs.json'));
+  // expected-device.json (written by reset-pairing.mjs): {"fingerprint":"<64 hex>","setAt":ms}
+  const expected = await readJsonFile(path.join(cloudDir, EXPECTED_FILE));
+  if (expected && (normFingerprint(expected.fingerprint) !== expected.fingerprint || !Number.isFinite(expected.setAt))) {
+    throw new Error(`${EXPECTED_FILE} is invalid`);
+  }
   const rules = await loadSealed(cloudDir, 'rules.enc', keys);
   const state = await loadSealed(cloudDir, 'state.enc', keys);
   const history = await loadSealed(cloudDir, 'history.enc', keys);
@@ -134,13 +120,13 @@ export async function loadWorld(cloudDir, keys) {
   st.cursors ||= { rules: null, events: null };
   st.rules ||= {};
   st.foreignKids ||= [];
-  if (st.pendingReset === undefined) st.pendingReset = null;
+  delete st.pendingReset; // code-based reset was removed (never trusted again)
   return {
-    cloudDir, keys, device, webs,
+    cloudDir, keys, device, webs, expected,
     rulesSet: rules.obj?.type === 'rules' ? structuredClone(rules.obj) : emptyRules(),
     state: st,
     history: Array.isArray(history.obj?.entries) ? [...history.obj.entries] : [],
-    orig: { device, webs, rules, state, history },
+    orig: { device, webs, expected, rules, state, history },
   };
 }
 
@@ -157,6 +143,7 @@ export async function saveWorld(world, { dryRun = false, historyEntries } = {}) 
   };
   await plain('device.pub', o.device, world.device);
   await plain('webs.json', o.webs, world.webs);
+  await plain(EXPECTED_FILE, o.expected, world.expected);
 
   const all = recipients(world, { cloud: true });
   const sealed = async (name, meta, obj, rcpts, { skipEmpty = false } = {}) => {
@@ -180,22 +167,4 @@ export function infoEntry(text, { ok = true, now, uuid }) {
     id: uuid(), ts: now, ruleId: '', ruleName: 'ענן', device: 'cloud', trigger: '', triggerLabel: ok ? text : '',
     actions: [], ok, error: ok ? null : text, test: false,
   };
-}
-
-/**
- * reset_confirm against the pending reset in state. obj is an already self-signature-verified S2 object.
- * Returns {ok, reason}. On success replaces the device, revokes all webs and clears the pending reset.
- */
-export function tryResetConfirm(world, obj, now) {
-  const p = world.state.pendingReset;
-  if (!p) return { ok: false, reason: 'no-pending' };
-  if (now > p.expires) return { ok: false, reason: 'expired' };
-  if (!isKey(obj.sign) || kidOf(obj.sign) !== p.kid) return { ok: false, reason: 'wrong-kid' };
-  if (obj.enc !== p.enc) return { ok: false, reason: 'wrong-enc' };
-  if (normCode(obj.code) !== normCode(resetCode(world.keys.sign.priv, p.kid, p.armedAt))) return { ok: false, reason: 'wrong-code' };
-  world.device = { sign: p.sign, enc: p.enc, kid: p.kid, registeredAt: now, regTs: Number(obj.ts) || now };
-  if (world.webs) world.webs = { ...world.webs, ts: 0, webs: (world.webs.webs || []).map((w) => ({ ...w, revoked: true })) };
-  world.state.pendingReset = null;
-  world.state.foreignKids = [];
-  return { ok: true };
 }

@@ -25,6 +25,30 @@ class Crypto2Test {
         }
     }
 
+    @Test fun fingerprintMatchesVectors() {
+        val fps = Vectors.root["fingerprints"]!!.jsonObject.filterKeys { !it.startsWith("_") }
+        assertTrue(fps.isNotEmpty())
+        for ((name, fp) in fps) {
+            val got = Crypto2.fingerprintOf(Vectors.key(name).pub)
+            assertEquals(name, fp.jsonPrimitive.content, got)
+            assertTrue(got.matches(Regex("^[0-9a-f]{64}$")))
+        }
+        assertEquals(Vectors.root["fingerprints"]!!.jsonObject["deviceSign"]!!.jsonPrimitive.content,
+            DeviceIdentity(Vectors.key("deviceSign"), Vectors.key("deviceEnc")).fingerprint)
+    }
+
+    @Test fun fingerprintFormatting() {
+        val fp = Vectors.root["fingerprints"]!!.jsonObject["deviceSign"]!!.jsonPrimitive.content
+        val shown = Crypto2.formatFingerprint(fp)
+        val groups = shown.split(' ')
+        assertEquals(16, groups.size)
+        assertTrue(groups.all { it.length == 4 && it.matches(Regex("^[0-9a-f]{4}$")) })
+        assertEquals(64 + 15, shown.length)
+        assertEquals(fp, shown.replace(" ", ""))
+        assertEquals("aeab dd1f d5ed 9cca", shown.substring(0, 19))
+        assertEquals(shown, Crypto2.formatFingerprint(fp.uppercase()))
+    }
+
     @Test fun publicKeysDeriveFromPrivate() {
         for (n in listOf("cloudSign", "deviceSign", "webSign", "attackerSign")) assertEquals(Vectors.key(n).pub, Crypto2.edPubFromPriv(Vectors.key(n).priv))
         for (n in listOf("cloudEnc", "deviceEnc", "webEnc", "attackerEnc")) assertEquals(Vectors.key(n).pub, Crypto2.xPubFromPriv(Vectors.key(n).priv))

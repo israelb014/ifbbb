@@ -40,7 +40,7 @@ val LocalUi = staticCompositionLocalOf<UiState> { error("no ui state") }
 object Routes {
     const val HOME = "home"; const val GALLERY = "gallery"; const val HISTORY = "history"; const val SETTINGS = "settings"
     const val BUILDER = "builder?rule={rule}&template={template}"
-    const val PAIR = "pair"; const val RESET = "reset"; const val PERMS = "perms"; const val ONBOARDING = "onboarding"
+    const val PAIR = "pair"; const val REPAIR = "repair"; const val PERMS = "perms"; const val ONBOARDING = "onboarding"
     fun builder(rule: String? = null, template: String? = null) = "builder?rule=${rule ?: ""}&template=${template ?: ""}"
 }
 
@@ -76,7 +76,7 @@ fun AppRoot(initialDark: Boolean, initialOnboarded: Boolean) {
                     composable(Routes.HISTORY) { HistoryScreen() }
                     composable(Routes.SETTINGS) { SettingsScreen(nav) }
                     composable(Routes.PAIR) { PairScreen(nav) }
-                    composable(Routes.RESET) { ResetPairingScreen(nav) }
+                    composable(Routes.REPAIR) { RepairScreen(nav) }
                     composable(Routes.PERMS) { PermissionsScreen(nav) }
                     composable(Routes.ONBOARDING) { OnboardingScreen(nav) }
                     composable(

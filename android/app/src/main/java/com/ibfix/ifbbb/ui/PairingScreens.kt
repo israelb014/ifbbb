@@ -9,8 +9,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -19,22 +17,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import com.ibfix.ifbbb.Registration
-import com.ibfix.ifbbb.ui.builder.IfTextBox
 import com.ibfix.ifbbb.ui.theme.LocalIf
 import com.ibfix.ifbbb.ui.theme.T
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-const val RESET_ACTIONS_URL = "https://github.com/israelb014/ifbbb/actions"
 
 @Composable
 private fun NotConfiguredCard() {
@@ -71,6 +64,7 @@ fun PairScreen(nav: NavController) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (!cloud.configured) { NotConfiguredCard(); return@Column }
+            DeviceFingerprintCard(cloud.registration)
             IfCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(20.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     val cur = code
@@ -144,134 +138,72 @@ fun PairScreen(nav: NavController) {
     }
 }
 
-private sealed class ResetState {
-    data object Idle : ResetState()
-    data object Waiting : ResetState()
-    data object Done : ResetState()
-    data object TimedOut : ResetState()
-}
+/** Grouped fingerprint, 4 groups per line (LTR). */
+internal fun fingerprintLines(fp: String): List<String> =
+    com.ibfix.ifbbb.engine.Crypto2.formatFingerprint(fp).split(' ').chunked(4).map { it.joinToString(" ") }
 
-/** "אפס זיווג": reset_request → GitHub workflow code → reset_confirm → poll cloud/device.pub. */
+/**
+ * "טביעת האצבע של המכשיר": always shown in "חבר מכשיר" and "זיווג מחדש". When this phone is not the registered device
+ * it explains how to re-pair: the repo owner runs the "reset-pairing" workflow with this fingerprint.
+ */
 @Composable
-fun ResetPairingScreen(nav: NavController) {
+fun DeviceFingerprintCard(registration: String) {
     val c = LocalIf.current
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val services = EngineBridge.services
+    var fp by remember { mutableStateOf("") }
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { fp = runCatching { services.deviceFingerprint() }.getOrDefault("") }
+    IfCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("טביעת האצבע של המכשיר", style = T.label, color = c.muted)
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.surface2).padding(14.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (fp.isEmpty()) Text("…", style = T.mono, color = c.muted)
+                    fingerprintLines(fp).forEach {
+                        Text(it, style = T.mono.copy(textDirection = TextDirection.Ltr), color = c.text, textAlign = TextAlign.Center)
+                    }
+                }
+            }
+            PillButton(if (copied) "הועתק" else "העתק", icon = if (copied) "check" else "copy", color = if (copied) c.success else c.accent,
+                enabled = fp.isNotEmpty(), onClick = {
+                    ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("ifbbb", fp))
+                    copied = true
+                }, modifier = Modifier.fillMaxWidth())
+            val (regTxt, regCol) = when (registration) {
+                Registration.REGISTERED -> "הטלפון הזה רשום בענן" to c.success
+                Registration.OTHER_DEVICE -> "מכשיר אחר רשום בענן" to c.error
+                else -> "ממתין לרישום בענן" to c.warning
+            }
+            Text(regTxt, style = T.smallBold, color = regCol)
+            if (registration != Registration.REGISTERED) {
+                if (registration == Registration.PENDING) Text("בהתקנה ראשונה הרישום מסתיים לבד תוך כמה דקות.", style = T.small, color = c.muted)
+                MixedText("לחיבור מחדש אחרי התקנה מחדש, שלח את טביעת האצבע למי שמנהל את המאגר (העוזר שלך). הוא יריץ את reset-pairing באתר GitHub והטלפון יירשם לבד.",
+                    T.small, c.text)
+            }
+        }
+    }
+}
+
+/** "זיווג מחדש": the fingerprint + how the owner re-pairs this phone. No actions besides copy. */
+@Composable
+fun RepairScreen(nav: NavController) {
     val services = EngineBridge.services
     val cloud by services.cloudStatus.collectAsStateWithLifecycle()
-    var kid by remember { mutableStateOf("") }
-    var requestMsg by remember { mutableStateOf<String?>(null) }
-    var input by remember { mutableStateOf("") }
-    var inputMsg by remember { mutableStateOf<String?>(null) }
-    var state by remember { mutableStateOf<ResetState>(ResetState.Idle) }
-    var busy by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { kid = runCatching { services.deviceKid() }.getOrDefault("") }
-    LaunchedEffect(state) {
-        if (state != ResetState.Waiting) return@LaunchedEffect
-        val until = System.currentTimeMillis() + 20 * 60_000L
-        while (System.currentTimeMillis() < until) {
-            if (runCatching { services.refreshRegistration() }.getOrNull() == Registration.REGISTERED) { state = ResetState.Done; return@LaunchedEffect }
-            delay(20_000)
+    LaunchedEffect(cloud.registration == Registration.REGISTERED) {
+        while (cloud.configured && cloud.registration != Registration.REGISTERED) {
+            runCatching { services.refreshRegistration() }
+            delay(60_000)
         }
-        state = ResetState.TimedOut
     }
-
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Header("אפס זיווג", onBack = { nav.popBackStack() })
+        Header("זיווג מחדש", onBack = { nav.popBackStack() })
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (!cloud.configured) { NotConfiguredCard(); return@Column }
-            IfCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("המזהה של הטלפון הזה", style = T.label, color = c.muted)
-                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.surface2).padding(14.dp)) {
-                        Text(kid, style = T.mono.copy(textDirection = TextDirection.Ltr), color = c.text, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-                    }
-                    val (regTxt, regCol) = when (cloud.registration) {
-                        Registration.REGISTERED -> "הטלפון הזה רשום בענן — בדרך כלל אין צורך באיפוס" to c.success
-                        Registration.OTHER_DEVICE -> "מכשיר אחר רשום בענן — צריך לאפס את הזיווג" to c.error
-                        else -> "ממתין לרישום בענן" to c.warning
-                    }
-                    Text(regTxt, style = T.smallBold, color = regCol)
-                }
-            }
-            when (state) {
-                ResetState.Done -> IfCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(20.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        IfIcon("check", c.success, size = 40.dp)
-                        Spacer(Modifier.height(10.dp))
-                        Text("הזיווג אופס בהצלחה", style = T.h3, color = c.text)
-                        Text("הטלפון רשום בענן. המחשבים הקודמים בוטלו — חבר אותם מחדש במסך חבר מכשיר.", style = T.body, color = c.muted, textAlign = TextAlign.Center)
-                        Spacer(Modifier.height(12.dp))
-                        PillButton("חבר מכשיר", icon = "device_link", onClick = { nav.navigate(Routes.PAIR) }, modifier = Modifier.fillMaxWidth())
-                    }
-                }
-                ResetState.Waiting -> IfCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(20.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        IfIcon("refresh", c.accent, size = 36.dp)
-                        Spacer(Modifier.height(10.dp))
-                        Text("ממתין לאישור הענן…", style = T.h3, color = c.text)
-                        Text("זה יכול לקחת כמה דקות. אפשר להשאיר את המסך פתוח.", style = T.body, color = c.muted, textAlign = TextAlign.Center)
-                    }
-                }
-                else -> {
-                    IfCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("שלב 1: בקשת איפוס", style = T.h3, color = c.text)
-                            PillButton(if (busy) "שולח…" else "שלח בקשת איפוס", icon = "send", enabled = !busy, onClick = {
-                                busy = true
-                                scope.launch {
-                                    val ok = runCatching { services.requestPairingReset() }.getOrDefault(false)
-                                    requestMsg = if (ok) "הבקשה נשלחה ב־${hhmm(System.currentTimeMillis())}. המשך לשלב 2 תוך 30 דקות." else "השליחה נכשלה — בדוק חיבור לאינטרנט ונסה שוב"
-                                    busy = false
-                                }
-                            }, modifier = Modifier.fillMaxWidth())
-                            requestMsg?.let { Text(it, style = T.small, color = c.muted) }
-                        }
-                    }
-                    IfCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("שלב 2: קבלת קוד במחשב", style = T.h3, color = c.text)
-                            Step(1, "במחשב, היכנס לחשבון שלך ב־GitHub ופתח את הלשונית Actions של המאגר")
-                            Text(RESET_ACTIONS_URL, style = T.smallBold.copy(textDirection = TextDirection.Ltr), color = c.accent,
-                                modifier = Modifier.padding(start = 40.dp).tap { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(RESET_ACTIONS_URL))) } })
-                            Step(2, "ברשימה בצד, בחר את pairing-reset")
-                            Step(3, "לחץ על Run workflow ואשר")
-                            Step(4, "פתח את הריצה החדשה שנוצרה ואת השלב שרץ בה")
-                            Step(5, "חפש את המזהה של הטלפון שמופיע למעלה")
-                            Step(6, "העתק את הקוד שמופיע לידו והדבק אותו למטה")
-                        }
-                    }
-                    IfCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("שלב 3: אישור", style = T.h3, color = c.text)
-                            IfTextBox {
-                                if (input.isEmpty()) Text("XXXX-XXXX", style = T.mono.copy(textDirection = TextDirection.Ltr), color = c.muted.copy(alpha = 0.6f))
-                                BasicTextField(
-                                    input, { input = it.take(16); inputMsg = null }, singleLine = true,
-                                    textStyle = T.mono.copy(color = c.text, textDirection = TextDirection.Ltr),
-                                    cursorBrush = SolidColor(c.accent),
-                                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                            PillButton(if (busy) "שולח…" else "אשר איפוס", icon = "check", enabled = !busy && input.isNotBlank(), onClick = {
-                                busy = true
-                                scope.launch {
-                                    val ok = runCatching { services.confirmPairingReset(input) }.getOrDefault(false)
-                                    busy = false
-                                    if (ok) state = ResetState.Waiting
-                                    else inputMsg = "הקוד לא תקין או שהשליחה נכשלה — הקוד בנוי משמונה תווים"
-                                }
-                            }, modifier = Modifier.fillMaxWidth())
-                            inputMsg?.let { Text(it, style = T.small, color = c.error) }
-                            if (state == ResetState.TimedOut) Text("הענן עדיין לא אישר. ודא שהקוד נכון ושעברו פחות מ־30 דקות מהבקשה, ונסה שוב.", style = T.small, color = c.warning)
-                        }
-                    }
-                }
-            }
+            DeviceFingerprintCard(cloud.registration)
         }
     }
 }

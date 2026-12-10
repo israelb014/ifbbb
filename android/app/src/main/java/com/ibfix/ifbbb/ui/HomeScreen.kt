@@ -194,7 +194,7 @@ fun CloudChip(configured: Boolean, connected: Boolean, registration: String = co
     val c = LocalIf.current
     val (txt, col) = when {
         !configured -> "ענן לא מוגדר" to c.muted
-        registration == com.ibfix.ifbbb.Registration.OTHER_DEVICE -> "מכשיר אחר רשום — אפס זיווג" to c.error
+        registration == com.ibfix.ifbbb.Registration.OTHER_DEVICE -> "מכשיר אחר רשום" to c.error
         registration != com.ibfix.ifbbb.Registration.REGISTERED -> "ממתין לרישום" to c.warning
         connected -> "רשום בענן" to c.success
         else -> "ענן מנותק" to c.warning

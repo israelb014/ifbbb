@@ -142,7 +142,7 @@ Reference implementation: `cloud/worker/crypto2.mjs`. Cross-platform vectors: `s
 - Open = look up signer by kid in the caller's TRUSTED map → verify signature FIRST → find my rcpt by my enc kid →
   unwrap K → decrypt. Failure reasons: format, version, untrusted-signer, kid-mismatch, bad-signature, not-recipient, decrypt.
 - Self-signed plain message: `"S2." + b64u(JSON) + "." + b64u(sig over ASCII of "S2." + b64u(JSON))`, verified with the
-  `sign` key carried inside the JSON. Used only for register / reset messages.
+  `sign` key carried inside the JSON. Used only for `register` messages.
 - Every plaintext object has `"id"` (uuid) and `"ts"` (ms epoch).
 
 ## Actors and keys
@@ -165,9 +165,12 @@ connected-computers list shows each web (name, date) with "בטל" → marks rev
 ## Rules topic messages
 - `register` (S2, self-signed): `{"type":"register","id","ts","sign":deviceSignPub,"enc":deviceEncPub}`. The phone
   publishes it on first launch and on every service start until `cloud/device.pub` (raw.githubusercontent) shows its kid.
-  CLOUD (trust on first use): if `cloud/device.pub` does not exist, accept the EARLIEST valid register message
-  (by ntfy time, then ts) and commit `cloud/device.pub` = `{"sign","enc","kid","registeredAt"}`. If it exists, every
-  register is ignored (same key → silent no-op; different key → one history error "ניסיון רישום מכשיר נוסף נדחה").
+  CLOUD: if `cloud/device.pub` exists, every register is ignored (same key → silent no-op; different key → one
+  history error "ניסיון רישום מכשיר נוסף נדחה" per kid). Else if `cloud/expected-device.json` exists (set by the
+  reset-pairing workflow, see "Pairing reset"), ONLY a valid register whose sign key fingerprint equals the pinned one
+  is accepted; every other register is rejected (same one-error-per-kid rule). Else (first install, trust on first use)
+  accept the EARLIEST valid register message (by ntfy time, then ts). Accepting commits
+  `cloud/device.pub` = `{"sign","enc","kid","registeredAt","regTs"}` (and deletes `cloud/expected-device.json`).
 - `rules` (E2): plaintext `{"v":2,"type":"rules","id","ts","from","rules":[...cloud rules],"buttons":[...]}`, signed by
   the device or an active web; recipients = cloud enc + device enc + every active web enc.
   CLOUD accepts only if signer is the registered device or an active (not revoked) web in webs.json; newest ts wins.
@@ -176,25 +179,30 @@ connected-computers list shows each web (name, date) with "בטל" → marks rev
 - `webs` (E2, signed by DEVICE only, recipients cloud + device): `{"type":"webs","id","ts","webs":[{"kid":<web sign kid>,
   "sign","enc","name","addedAt","revoked":false}]}` — full list, newest ts wins. Cloud commits it as `cloud/webs.json`
   (plaintext public keys). Revoked webs are no longer trusted signers or recipients anywhere.
-- `reset_request` (S2, self-signed by the NEW device key): `{"type":"reset_request","id","ts","sign","enc"}`.
-- `reset_confirm` (S2, self-signed by the same new key): `{"type":"reset_confirm","id","ts","sign","enc","code"}`.
+- `reset_request` / `reset_confirm` (the removed code-based reset) and every other message type: IGNORED by the cloud —
+  no state change, nothing stored, nothing logged.
 - `unregister` (E2, signed by the REGISTERED device, recipients cloud): `{"type":"unregister","id","ts"}`. Cloud accepts it
   only if the signer is the currently registered device and `ts` > the registration's ts; it then deletes `cloud/device.pub`
   and `cloud/webs.json` and clears the rules (back to "no device": the next valid `register` wins). Used by the e2e test.
 
-## Pairing reset ("אפס זיווג" in the app, for a reinstall)
-1. App (Settings > "אפס זיווג") publishes `reset_request` with its current keys and shows its device kid + steps:
-   GitHub → Actions → "pairing-reset" → Run workflow → open the run log → copy the code shown for your kid.
-2. Workflow `.github/workflows/pairing-reset.yml` (workflow_dispatch only — only the repo owner can run it) runs
-   `node cloud/worker/reset.mjs`: polls the rules topic up to 10 min for `reset_request` messages with ts in the last
-   30 min. If exactly ONE distinct kid requested: code = first 8 chars of base32(HMAC-SHA256(key=CLOUD_SIGN_PRIV raw,
-   "ifbbb-reset|"+kid+"|"+armedAt)) formatted XXXX-XXXX, printed in the log next to the kid; pending
-   `{kid,sign,enc,armedAt,expires=armedAt+30min}` stored in state. If more than one kid → print a warning, no code.
-   Then it keeps polling (up to 15 min total) for `reset_confirm`.
-   The log is public (public repo) — that is why the code is bound to the requesting key: a confirm is accepted only
-   if its `sign` kid == pending kid, the self-signature verifies, the code matches, and not expired.
-3. App: user pastes the code → publishes `reset_confirm`. Accepted (by reset.mjs or by the regular cloud run) →
-   `cloud/device.pub` replaced, all webs revoked, rules kept, history entry "הזיווג אופס". App polls device.pub until its kid appears.
+## Pairing reset (after reinstalling the app / a new phone)
+There is NO code exchange and nothing secret or code-like is ever printed (Actions logs are public).
+- Fingerprint = lowercase hex SHA-256 of the raw 32-byte Ed25519 device SIGN public key (64 hex chars). Display:
+  16 groups of 4 separated by spaces. Input: case-insensitive, every non-hex char stripped, must be exactly 64 hex.
+  Vectors: `shared/testvectors/v2.json` → `fingerprints`. The fingerprint is public (it is a hash of a public key).
+1. The app shows its fingerprint (pairing screen) and keeps publishing `register` until `cloud/device.pub` shows its kid.
+2. The owner runs the workflow_dispatch workflow `.github/workflows/reset-pairing.yml` (only the repo owner can run it)
+   with input `fingerprint`. It runs `node cloud/worker/reset-pairing.mjs` (env `FINGERPRINT` + the cloud secrets):
+   invalid fingerprint → exit 1 (the input is not echoed). Otherwise: delete `cloud/device.pub`, mark every web in
+   `cloud/webs.json` revoked with `ts` reset to 0 (so the new device's `webs` list is accepted), write plaintext
+   `cloud/expected-device.json` = `{"fingerprint":"<64 hex>","setAt":<ms>}`, reset the rules-topic cursor. Rules are
+   kept, but `rules.enc` / `history.enc` are re-sealed without the old device and the revoked webs.
+3. Then the same job runs `node cloud/worker/run.mjs` and commits `git add -A cloud/`. While `expected-device.json`
+   exists and is new, the run rescans the whole rules-topic cache (`since=all`, ntfy keeps ~12 h), so a `register`
+   published BEFORE the reset is still found. Only the matching fingerprint is accepted → `device.pub` written,
+   `expected-device.json` deleted, history entry "הזיווג אופס". Later registers are ignored as usual.
+4. The new device republishes its rules and `webs` list (the old device and old webs are no longer trusted signers or
+   recipients anywhere).
 
 ## Events topic messages
 - `fire` (E2, signed by CLOUD, recipients device + active webs): `{"type":"fire","id","ts","ruleId","ruleName",
@@ -209,7 +217,9 @@ connected-computers list shows each web (name, date) with "בטל" → marks rev
 
 ## Cloud files
 - `cloud/device.pub` (plaintext JSON), `cloud/webs.json` (plaintext JSON, public keys only).
+- `cloud/expected-device.json` (plaintext JSON `{"fingerprint","setAt"}`, only between a reset-pairing run and the
+  matching registration).
 - `cloud/rules.enc` (E2 signed by cloud, recipients cloud + device + active webs) = the adopted rules plaintext.
 - `cloud/history.enc` (E2 signed by cloud, same recipients) = `{"entries":[...]}`.
-- `cloud/state.enc` (E2 signed by cloud, recipient cloud only).
+- `cloud/state.enc` (E2 signed by cloud, recipient cloud only). Holds no pairing secrets (the old `pendingReset` is dropped on load).
 - v1 files (E1) are discarded on first v2 run.

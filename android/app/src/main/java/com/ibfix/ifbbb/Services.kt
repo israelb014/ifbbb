@@ -66,12 +66,8 @@ interface AppServices {
     val webs: StateFlow<List<WebInfo>>
     suspend fun revokeWeb(kid: String)
     suspend fun republishCloud()
-    /** kid of this phone's signing key (shown in "אפס זיווג"). */
-    suspend fun deviceKid(): String
-    /** Publishes `reset_request` (self-signed with the current device keys). */
-    suspend fun requestPairingReset(): Boolean
-    /** Publishes `reset_confirm` with the code from the GitHub workflow log. */
-    suspend fun confirmPairingReset(code: String): Boolean
+    /** This phone's device-key fingerprint (64 lowercase hex; shown grouped in "חבר מכשיר" / "זיווג מחדש"). */
+    suspend fun deviceFingerprint(): String
     /** Re-reads cloud/device.pub now; returns a Registration.* value. */
     suspend fun refreshRegistration(): String
 

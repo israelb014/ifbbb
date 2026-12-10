@@ -57,7 +57,8 @@ import java.util.UUID
 
 /**
  * ntfy-based sync, SPEC Security v2: E2 sealed+signed messages, device identity + registration,
- * events gated by [EventGate], rules adoption only from active webs, pairing (webs) and pairing reset.
+ * events gated by [EventGate], rules adoption only from active webs, pairing (webs). Re-pairing after a reinstall is done by the repo owner
+ * (GitHub workflow "reset-pairing" with this phone's fingerprint); the app only keeps its `register` fresh.
  */
 class Cloud(
     private val ctx: Context,
@@ -90,6 +91,7 @@ class Cloud(
             _status.update { it.copy(lastPublishAt = it.lastPublishAt ?: pub, lastEventAt = it.lastEventAt ?: ev, registration = reg) }
             _webs.value = loadWebs()
             websLoaded.complete(Unit)
+            if (!repo.kv("reset_pending").isNullOrEmpty()) repo.kv("reset_pending", "") // leftover of the removed reset-code flow
             // v1 leftovers (E1 key era) are meaningless now.
             if (repo.kv("v2_migrated") != "1") {
                 repo.kv("rules_sig", ""); repo.kv("rules_pending", "1"); repo.kv("v2_migrated", "1")
@@ -187,14 +189,14 @@ class Cloud(
         repo.kv("reg_status", v)
         _status.update { it.copy(registration = v) }
         if (v == Registration.REGISTERED && before != Registration.REGISTERED) onRegistered()
+        // Lost the registration (owner re-paired another phone): start republishing our register again.
+        if (v != Registration.REGISTERED && before == Registration.REGISTERED && regJob?.isActive != true) {
+            regJob = scope.launch { registrationLoop() }
+        }
     }
 
-    /** Device became the registered device: mirror a confirmed reset, then make sure the cloud has our webs + rules. */
-    private suspend fun onRegistered() {
-        if (repo.kv("reset_pending") == "1") {
-            websMutex.withLock { saveWebs(loadWebs().map { it.copy(revoked = true) }) } // the cloud revoked all webs
-            repo.kv("reset_pending", "")
-        }
+    /** Device became the registered device: make sure the cloud has our webs + rules. */
+    private fun onRegistered() {
         scope.launch {
             if (loadWebs().isNotEmpty()) publishWebs()
             publishRules()
@@ -219,8 +221,10 @@ class Cloud(
     }
 
     /**
-     * SPEC `register`: published on first launch and on every service start until cloud/device.pub shows our kid.
-     * Keeps re-checking in the background while pending (the cloud worker runs every ~5-15 min).
+     * SPEC `register`: while this phone is not the registered device (pending OR another device's key in
+     * cloud/device.pub) the S2 register is republished on every service start and every 30 min, so one is always in
+     * ntfy's 12 h cache when the repo owner runs the "reset-pairing" workflow with our fingerprint.
+     * device.pub is re-checked every 10 min until it shows our kid.
      */
     suspend fun ensureRegistered() {
         if (!configured) return
@@ -229,61 +233,27 @@ class Cloud(
             val reg = fetchRegistration()
             if (reg != null) setRegistration(reg)
             if (_status.value.registration == Registration.REGISTERED) return
-            // A different device is registered: the cloud would reject us; the user must reset pairing.
             val last = repo.kv("register_published_at")?.toLongOrNull() ?: 0L
-            if (reg != Registration.OTHER_DEVICE && System.currentTimeMillis() - last > 60_000L) publishRegister()
+            if (System.currentTimeMillis() - last > 60_000L) publishRegister() // guard against rapid restarts only
             if (regJob?.isActive != true) regJob = scope.launch { registrationLoop() }
         }
     }
 
     private suspend fun registrationLoop() {
-        var i = 0
         while (scope.isActive) {
-            delay(if (i < 10) 3 * 60_000L else 15 * 60_000L)
-            i++
-            val reg = fetchRegistration() ?: continue
-            setRegistration(reg)
-            if (reg != Registration.PENDING) return
-            val last = repo.kv("register_published_at")?.toLongOrNull() ?: 0L
-            if (System.currentTimeMillis() - last > 6 * 3600_000L) publishRegister()
+            delay(REG_POLL_MS)
+            val reg = fetchRegistration()
+            regMutex.withLock {
+                if (reg != null) setRegistration(reg)
+                if (_status.value.registration == Registration.REGISTERED) return
+                val last = repo.kv("register_published_at")?.toLongOrNull() ?: 0L
+                if (System.currentTimeMillis() - last >= REG_REPUBLISH_MS - 60_000L) publishRegister()
+            }
         }
     }
 
-    // =============== pairing reset ===============
-    suspend fun deviceKid(): String = keys.get().kid
-
-    suspend fun requestReset(): Boolean {
-        if (!configured) return false
-        val me = keys.get()
-        val obj = buildJsonObject {
-            put("type", "reset_request"); put("id", UUID.randomUUID().toString()); put("ts", System.currentTimeMillis())
-            put("sign", me.sign.pub); put("enc", me.enc.pub)
-        }
-        return post(rulesTopic, Crypto2.selfSigned(obj, me.sign))
-    }
-
-    /** Accepts "abcd-efgh", "ABCDEFGH" etc.; returns "ABCD-EFGH" or null. */
-    fun normalizeResetCode(code: String): String? {
-        val c = code.uppercase().filter { it in 'A'..'Z' || it in '2'..'7' }
-        return if (c.length == 8) c.substring(0, 4) + "-" + c.substring(4) else null
-    }
-
-    suspend fun confirmReset(code: String): Boolean {
-        if (!configured) return false
-        val norm = normalizeResetCode(code) ?: return false
-        val me = keys.get()
-        val obj = buildJsonObject {
-            put("type", "reset_confirm"); put("id", UUID.randomUUID().toString()); put("ts", System.currentTimeMillis())
-            put("sign", me.sign.pub); put("enc", me.enc.pub); put("code", norm)
-        }
-        val ok = post(rulesTopic, Crypto2.selfSigned(obj, me.sign))
-        if (ok) {
-            repo.kv("reset_pending", "1")
-            // Force the transition handling (onRegistered) once device.pub shows our kid.
-            if (_status.value.registration == Registration.REGISTERED) setRegistration(Registration.PENDING)
-        }
-        return ok
-    }
+    /** This phone's device-key fingerprint (64 lowercase hex). */
+    suspend fun fingerprint(): String = keys.fingerprint()
 
     private suspend fun post(topic: String, body: String): Boolean = withContext(Dispatchers.IO) {
         try {
@@ -384,7 +354,7 @@ class Cloud(
         _status.update { it.copy(lastEventAt = now) }
         when (EventGate.classify(msg)) {
             MessageClass.SEALED -> handleSealed(msg.trim())
-            MessageClass.SELF_SIGNED -> return // register/reset messages belong to the rules topic; never actions
+            MessageClass.SELF_SIGNED -> return // register messages belong to the rules topic; never actions
             MessageClass.DISPLAY_ONLY -> {
                 // Plain push: shown as a notification ONLY, never parsed for actions.
                 if (isTextAttachment(att)) return // oversized body we could not fetch: never show as a plain push
@@ -659,6 +629,8 @@ class Cloud(
     companion object {
         /** Expected, harmless rejections (history/other types, messages for other recipients). */
         private val QUIET_REJECTS = setOf("not-action", "not-recipient", "display-only")
+        private const val REG_POLL_MS = 10 * 60_000L
+        private const val REG_REPUBLISH_MS = 30 * 60_000L
     }
 }
 
