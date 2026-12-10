@@ -1,0 +1,145 @@
+name: release
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['cloud/*.enc', 'cloud/keepalive.txt', '**.md']
+  workflow_dispatch:
+
+concurrency: { group: release, cancel-in-progress: false }
+permissions: { contents: write, pages: write, id-token: write }
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      notes: ${{ steps.v.outputs.notes }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - id: v
+        run: bash .github/scripts/version.sh
+
+  android:
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build signed APK
+        working-directory: android
+        env:
+          IFBBB_VERSION: ${{ needs.version.outputs.version }}
+          IFBBB_KEY: ${{ secrets.IFBBB_KEY }}
+          IFBBB_RULES_TOPIC: ${{ secrets.IFBBB_RULES_TOPIC }}
+          IFBBB_EVENTS_TOPIC: ${{ secrets.IFBBB_EVENTS_TOPIC }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/release.jks"
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null || true
+          chmod +x gradlew
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease
+          mkdir -p ../out && cp app/build/outputs/apk/release/app-release.apk ../out/ifbbb.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs ../out/ifbbb.apk | head -3
+          rm -f "$RUNNER_TEMP/release.jks"
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: out/ifbbb.apk, if-no-files-found: error }
+
+  web:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm, cache-dependency-path: web/package-lock.json }
+      - name: Build web app + download page
+        env:
+          VITE_IFBBB_VERSION: ${{ needs.version.outputs.version }}
+          V: ${{ needs.version.outputs.version }}
+          NOTES: ${{ needs.version.outputs.notes }}
+        run: |
+          cd web && npm ci && (npm test --if-present) && npm run build && cd ..
+          node site/build.mjs _pages
+          mkdir -p _pages/app && cp -r web/dist/. _pages/app/
+          node -e 'require("fs").writeFileSync("_pages/version.json", JSON.stringify({version:process.env.V,notes:process.env.NOTES,date:new Date().toISOString()}))'
+          touch _pages/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: _pages }
+
+  desktop:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: windows }
+          - { os: ubuntu-22.04, name: linux }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: desktop/src-tauri }
+      - name: Linux deps
+        if: matrix.name == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
+      - name: Build
+        shell: bash
+        env:
+          VITE_IFBBB_VERSION: ${{ needs.version.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          node -e 'const f="desktop/src-tauri/tauri.conf.json",fs=require("fs");const c=JSON.parse(fs.readFileSync(f));c.version=process.argv[1];fs.writeFileSync(f,JSON.stringify(c,null,2))' "${{ needs.version.outputs.version }}"
+          cd web && npm ci && npm run build && cd ../desktop && npm ci && npx tauri build
+          cd ..; mkdir -p out; B=desktop/src-tauri/target/release/bundle
+          if [ "${{ matrix.name }}" = windows ]; then
+            exe=$(ls $B/nsis/*.exe | head -1); cp "$exe" out/ifbbb-setup.exe; cp "$exe.sig" out/ifbbb-setup.exe.sig
+          else
+            ai=$(ls $B/appimage/*.AppImage | head -1); cp "$ai" out/ifbbb.AppImage; cp "$ai.sig" out/ifbbb.AppImage.sig
+            cp $(ls $B/deb/*.deb | head -1) out/ifbbb.deb
+          fi
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with: { name: "desktop-${{ matrix.name }}", path: "out/*", if-no-files-found: error }
+
+  release:
+    needs: [version, android, web, desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true, pattern: '{android,desktop-*}' }
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.version.outputs.version }}
+          NOTES: ${{ needs.version.outputs.notes }}
+        run: |
+          cd dist
+          node -e '
+            const fs=require("fs"),v=process.env.V,base=`https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/v${v}/`;
+            fs.writeFileSync("latest.json",JSON.stringify({version:v,notes:process.env.NOTES,pub_date:new Date().toISOString(),platforms:{
+              "windows-x86_64":{signature:fs.readFileSync("ifbbb-setup.exe.sig","utf8"),url:base+"ifbbb-setup.exe"},
+              "linux-x86_64":{signature:fs.readFileSync("ifbbb.AppImage.sig","utf8"),url:base+"ifbbb.AppImage"}}},null,2));
+            fs.writeFileSync("version.json",JSON.stringify({version:v,notes:process.env.NOTES,date:new Date().toISOString()}));'
+          ls -la
+          gh release create "v$V" --target "$GITHUB_SHA" --title "ifbbb $V" --notes "$NOTES" \
+            ifbbb.apk ifbbb-setup.exe ifbbb-setup.exe.sig ifbbb.AppImage ifbbb.AppImage.sig ifbbb.deb latest.json version.json
+
+  pages:
+    needs: [release]
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: "${{ steps.d.outputs.page_url }}" }
+    steps:
+      - id: d
+        uses: actions/deploy-pages@v4

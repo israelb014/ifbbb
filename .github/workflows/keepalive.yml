@@ -1,0 +1,19 @@
+name: keepalive
+# GitHub disables cron workflows after 60 days without repo activity; one small commit a month prevents it.
+on:
+  schedule: [{ cron: '23 9 3 * *' }, { cron: '23 9 5 * *' }]
+  workflow_dispatch:
+permissions: { contents: write }
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          month=$(TZ=Asia/Jerusalem date +%Y-%m); dow=$(TZ=Asia/Jerusalem date +%u)
+          if grep -qx "$month" cloud/keepalive.txt 2>/dev/null; then echo "done this month"; exit 0; fi
+          # never on Shabbat (Saturday) or Friday afternoon
+          if [ "$dow" = 6 ] || [ "$dow" = 5 ]; then echo "skip Fri/Sat"; exit 0; fi
+          echo "$month" > cloud/keepalive.txt
+          git config user.name "ifbbb-cloud"; git config user.email "ifbbb-cloud@users.noreply.github.com"
+          git add cloud/keepalive.txt && git commit -qm "keepalive $month" && git push

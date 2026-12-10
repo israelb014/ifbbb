@@ -1,0 +1,37 @@
+name: cloud
+on:
+  schedule: [{ cron: '*/5 * * * *' }]
+  workflow_dispatch:
+
+concurrency: { group: cloud, cancel-in-progress: false }
+permissions: { contents: write }
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm, cache-dependency-path: cloud/package-lock.json }
+      - run: npm ci --omit=dev --no-audit --no-fund
+        working-directory: cloud
+      - name: Evaluate cloud rules
+        env:
+          IFBBB_KEY: ${{ secrets.IFBBB_KEY }}
+          IFBBB_RULES_TOPIC: ${{ secrets.IFBBB_RULES_TOPIC }}
+          IFBBB_EVENTS_TOPIC: ${{ secrets.IFBBB_EVENTS_TOPIC }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: timeout 360 node cloud/worker/run.mjs
+      - name: Commit encrypted state
+        if: always()
+        run: |
+          git config user.name "ifbbb-cloud"; git config user.email "ifbbb-cloud@users.noreply.github.com"
+          git add cloud/*.enc 2>/dev/null || true
+          git diff --cached --quiet && { echo "no changes"; exit 0; }
+          git commit -qm "cloud: state"
+          for i in 1 2 3 4 5; do
+            git push && exit 0
+            sleep $((i*3)); git pull --rebase -X theirs -q || { git rebase --abort; git pull --rebase -q; }
+          done
+          exit 1

@@ -1,0 +1,16 @@
+{
+  "name": "ifbbb-cloud-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ifbbb cloud worker: evaluates cloud rules every few minutes",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "run": "node worker/run.mjs",
+    "selftest": "node worker/selftest.mjs",
+    "e2e": "node worker/e2e.mjs"
+  },
+  "dependencies": {
+    "cheerio": "1.0.0"
+  }
+}
