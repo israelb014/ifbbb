@@ -1,0 +1,7 @@
+{
+ "_": "ifbbb cloud PUBLIC keys (Ed25519 signing, X25519 encryption), base64url raw. Private keys exist only as GitHub secrets.",
+ "sign": "lBAxlhLu2wTUyBA0C3A-NkRI-LTYXuhfyUEMIjGbsaU",
+ "enc": "FRBy7d8XuB3HjGPFMgyBX2yJ5OC0jH9F2n_inZ2eKB0",
+ "signKid": "b4c693072f672fa9",
+ "encKid": "287d7ddc6d2f01d1"
+}

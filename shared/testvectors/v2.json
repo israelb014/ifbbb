@@ -1,0 +1,167 @@
+{
+ "_": "ifbbb v2 cross-platform test vectors (test keys only, never used in production). See SPEC.md Security v2.",
+ "now": 1796900000000,
+ "keys": {
+  "cloudSign": {
+   "priv": "L6zy1-d5UBgGQZ4olQ1AzOxIe4hWSSr3oQ_ir1AEpi4",
+   "pub": "hlkSEaNBAL1DF0qkfydiprVmGOm5EtzUIsbiMtbgdWM"
+  },
+  "cloudEnc": {
+   "priv": "aB62NfuJjah4omb9MPOddl0q1wcMP7jF5Mzd0vU3fEk",
+   "pub": "nlpbEekAhkPUEzeH7jp8YrZq6JMdeW_nBgWHncPOdws"
+  },
+  "deviceSign": {
+   "priv": "VYmsmuBwUA6PeSRmOPveu5P6u1nKMvxmI4oK8k2q-Ks",
+   "pub": "BZNF3IjC7c096ATBS32py8zHvtjCQfR1vDkAwybGgjM"
+  },
+  "deviceEnc": {
+   "priv": "qL4IejM3Ru4clymHrfqe-YRa_67JNxMUERvdtTjeXlU",
+   "pub": "p-kxJH4hZ8TslcrXUOBPd3F2Lr3oEZG_TsQ7VAO_ZBc"
+  },
+  "webSign": {
+   "priv": "OnIHe_He37Gm268NcnrkF9LqEkRP-8GAp2dJcPSGpYs",
+   "pub": "TZ2JoKtMg2McD8Vp-wDcGALCUwCCukA3OpIs-ZxcbQ4"
+  },
+  "webEnc": {
+   "priv": "qM2wQ3z3pkAewqHY_sOOiQflyykUpkr17HWXzdAqXmc",
+   "pub": "mZd4Q37mpYjFxikRMlOwTsfM4xmjHZYd-r8mIqVZmgk"
+  },
+  "attackerSign": {
+   "priv": "QLRSmrFD7l0ECXQItSkQe8uqizQrArukkOjGcXDgU2k",
+   "pub": "7tdDuxvtmiMxS-eM0g5WJwHv3sUCWxYhBXg-8-pEmx8"
+  },
+  "attackerEnc": {
+   "priv": "yLssb9UPOi9VTfEdNhhkjCrAihF95Zn4veJxkx_2sHU",
+   "pub": "6XkN-YbFbWXRjqZxaTf1MwQ-ojvIXxy3bqQh3e1TtSg"
+  }
+ },
+ "kids": {
+  "cloudSign": "13b35ce2448ad758",
+  "cloudEnc": "111b125ab326597a",
+  "deviceSign": "aeabdd1fd5ed9cca",
+  "deviceEnc": "5723c9cda7872aad",
+  "webSign": "1331b92d5f119566",
+  "webEnc": "5fd6419c0ff751a5",
+  "attackerSign": "e404e2c071c35536",
+  "attackerEnc": "82af8e1dace522b2"
+ },
+ "vectors": {
+  "fire_valid": {
+   "wire": "E2.eyJ2IjoyLCJraWQiOiIxM2IzNWNlMjQ0OGFkNzU4IiwiaXYiOiJqWmFaMzhrNzBrVnNlMF9yIiwiY3QiOiJoR0RmSVhfUVJoaUhCamk0MnhpVHZaSGNRc1psTXFHVk9pNUFsMERYeUdKRllrQkZURmFnb3VYUkpPV2loekJEaFltVmVwM2c4Rld6ZGJmNHRqZkpncFR2bjBFUWY2NVYyTFpMZHkxc0pqNDZXZUZBcEozWE1reEg5UlNYS0JLTzBHSWFfOUJXNkFSUURCX3A2eld3R1o2WldpWHZ5ZlNfbmRLbFF0b3M0dTNSTVExZWdxX2NSaURkU1RiZWp1dDZZU01QMFRZRi1OTzB2eVVLUS0zWm1mZzlYd2JPaHRRVzRNM05WTGJXZHMtdjJ1c3hXZEw4dEVWZVctb2ZaNm9zUG5FZ2lFVlBvdjRYTnlSMmFFcy00MHdjT2M1TkVfZXczWEVlSGlGa25PaGdUdjlCQmRuQmhSYno0TzhNSnV4T0pVY0wtbXhXeS02ejlIWnhnN285ZmNaVkY3Z3FzbVdhY1hUSnZ3IiwicmNwdCI6W3sia2lkIjoiNTcyM2M5Y2RhNzg3MmFhZCIsImVwayI6IndnU3BGZVRhM0VRRmJPV2V0eFFKQ3RoSXY4R3RMWi1kblRaQVRIaVpsRFkiLCJpdiI6Ikh6Z0hheEtiREsydFhtZEciLCJ3ayI6IjVnYlRrU3VZVzRBSHNHakgxNGNVekc5Q0oyeS1Lc0liRVZCSVJvYzUwNnVJN0VNNkJub1ZXQUgtZC1RZFdhM2wifSx7ImtpZCI6IjVmZDY0MTljMGZmNzUxYTUiLCJlcGsiOiJGaEtuaURfeVUtWEUwQmhrZGd2SDNFWERCYUtsamR3WmNTZ3d2OHpkUkMwIiwiaXYiOiJIazdrdzZjb09oenhVRHBWIiwid2siOiJIRTcyeXZLcU9hYmw3THRJTkpReEJsRWxlOVJvbmVpSWJIX0VrTDl0OU5ERXN3NXVneWFxWnVVb3hOSlQ2MzVsIn1dfQ.RcfvgELVdcXLL0Q2pQky0P-kQDI71ixyoslz-I5H6xvkHOIVpDPEP2iew6hhv0TfCvtWsQn5KqzcNbu_lCp_DA",
+   "expect": "ok",
+   "openAs": "deviceEnc",
+   "trust": [
+    "cloudSign"
+   ],
+   "plaintext": {
+    "type": "fire",
+    "id": "11111111-2222-3333-4444-555555555555",
+    "ts": 1796900000000,
+    "ruleId": "r1",
+    "ruleName": "בדיקה",
+    "trigger": "cloud_schedule",
+    "ingredients": {
+     "time": "08:00"
+    },
+    "actions": [
+     {
+      "type": "notify",
+      "params": {
+       "title": "שלום",
+       "text": "{{time}}"
+      }
+     }
+    ]
+   }
+  },
+  "fire_valid_web": {
+   "wire": "E2.eyJ2IjoyLCJraWQiOiIxM2IzNWNlMjQ0OGFkNzU4IiwiaXYiOiJqWmFaMzhrNzBrVnNlMF9yIiwiY3QiOiJoR0RmSVhfUVJoaUhCamk0MnhpVHZaSGNRc1psTXFHVk9pNUFsMERYeUdKRllrQkZURmFnb3VYUkpPV2loekJEaFltVmVwM2c4Rld6ZGJmNHRqZkpncFR2bjBFUWY2NVYyTFpMZHkxc0pqNDZXZUZBcEozWE1reEg5UlNYS0JLTzBHSWFfOUJXNkFSUURCX3A2eld3R1o2WldpWHZ5ZlNfbmRLbFF0b3M0dTNSTVExZWdxX2NSaURkU1RiZWp1dDZZU01QMFRZRi1OTzB2eVVLUS0zWm1mZzlYd2JPaHRRVzRNM05WTGJXZHMtdjJ1c3hXZEw4dEVWZVctb2ZaNm9zUG5FZ2lFVlBvdjRYTnlSMmFFcy00MHdjT2M1TkVfZXczWEVlSGlGa25PaGdUdjlCQmRuQmhSYno0TzhNSnV4T0pVY0wtbXhXeS02ejlIWnhnN285ZmNaVkY3Z3FzbVdhY1hUSnZ3IiwicmNwdCI6W3sia2lkIjoiNTcyM2M5Y2RhNzg3MmFhZCIsImVwayI6IndnU3BGZVRhM0VRRmJPV2V0eFFKQ3RoSXY4R3RMWi1kblRaQVRIaVpsRFkiLCJpdiI6Ikh6Z0hheEtiREsydFhtZEciLCJ3ayI6IjVnYlRrU3VZVzRBSHNHakgxNGNVekc5Q0oyeS1Lc0liRVZCSVJvYzUwNnVJN0VNNkJub1ZXQUgtZC1RZFdhM2wifSx7ImtpZCI6IjVmZDY0MTljMGZmNzUxYTUiLCJlcGsiOiJGaEtuaURfeVUtWEUwQmhrZGd2SDNFWERCYUtsamR3WmNTZ3d2OHpkUkMwIiwiaXYiOiJIazdrdzZjb09oenhVRHBWIiwid2siOiJIRTcyeXZLcU9hYmw3THRJTkpReEJsRWxlOVJvbmVpSWJIX0VrTDl0OU5ERXN3NXVneWFxWnVVb3hOSlQ2MzVsIn1dfQ.RcfvgELVdcXLL0Q2pQky0P-kQDI71ixyoslz-I5H6xvkHOIVpDPEP2iew6hhv0TfCvtWsQn5KqzcNbu_lCp_DA",
+   "expect": "ok",
+   "openAs": "webEnc",
+   "trust": [
+    "cloudSign"
+   ],
+   "plaintext": {
+    "type": "fire",
+    "id": "11111111-2222-3333-4444-555555555555",
+    "ts": 1796900000000,
+    "ruleId": "r1",
+    "ruleName": "בדיקה",
+    "trigger": "cloud_schedule",
+    "ingredients": {
+     "time": "08:00"
+    },
+    "actions": [
+     {
+      "type": "notify",
+      "params": {
+       "title": "שלום",
+       "text": "{{time}}"
+      }
+     }
+    ]
+   }
+  },
+  "fire_forged_kid": {
+   "wire": "E2.eyJ2IjoyLCJraWQiOiIxM2IzNWNlMjQ0OGFkNzU4IiwiaXYiOiJjVUdPZ3JKSllMM1dQOXJHIiwiY3QiOiJiczVrbHVxQmZvTUVfZ3p0VnZxU01wRzdGSkFRQkZROTY1ejgtZ21OaUg5eW5BZFZwb2trQWdkTjBzNkR2RTdGRnktYmZhRkFOSEpRdHltdjNfUGJ0Mi1pVzZHSDdoR2RPQzZKVXBaR3ZjcEJMck9JZno2M2YySmNRNi04WlJUaFgxNmdmVm1HU3piLVV1eW42bE1aZVpHSWNtU19RWFk0ZDZFSEtCQnE4d1huX0xfU1lrUl9iRmRONnRkR1ZkQUNuTzVjR0ViS0t0Q3g5dkhVVXV4MVdsa1BCWHRCVzhjNTY5bWFPYmpZZDB3TFZ1OTE0LS1zV3VOVHRaVnpuN2FCUElwTUVaRWtZZW01TW9lSHhKMEJDQWhmM3lScUk1VE81Wmkzb1lKTzNrVU9WYUFCZFJ4djZtWkgxSmY1dkxkRFhnNEtFbWcyODQ5TVBhTTNmM3dwbUFmSGlxS2VXMmo5OEtYOTJRIiwicmNwdCI6W3sia2lkIjoiNTcyM2M5Y2RhNzg3MmFhZCIsImVwayI6InM1N19RMmYxc2d2SGpnNzREbHI0TnhtdFpmb2RCbHJncS14RnRrWm92VEUiLCJpdiI6InJDWWNiSjROeTlJQXlhWG4iLCJ3ayI6Ijl6UEFrTjJhSDZBdmNrVEpFMnlDdEd5aTduZ3FTUGFFajdhWkZSTl9BNUUyeUh0MmJUMlliVklBM3lCRGhPYjQifV19.gzja8rvNMAUJdO7KcyGxn8uqRnLLSjVPYEv2BYIE0GarRLSDlTrCQciHc58JYqLctGpo_ZGKpIaLf4eWpeaDBA",
+   "expect": "bad-signature",
+   "openAs": "deviceEnc",
+   "trust": [
+    "cloudSign"
+   ]
+  },
+  "fire_untrusted_signer": {
+   "wire": "E2.eyJ2IjoyLCJraWQiOiJlNDA0ZTJjMDcxYzM1NTM2IiwiaXYiOiJoMXlIWFF4NnVMTEd3ZGRhIiwiY3QiOiJ2TklPZTNCSkgxZExYM3l5VXgtVGw1OFE2MVlpQTE3YTNHaV81TERiU0hnbXdVV1VzUF83dkptemZpb3hIS0JwOXRVOHp2MVhxb2lsZGVuY2c4WThXR2JpTk5zUTJQa0x6QzdyMzdBSzhoYzY0bnl3a0lucXdGbjFneU1hc2gzWlBkZzViR3JPdGQ1VEp4clc0dXBRNmlQbEJFY0M1NG1ydjJmMEpNMVdPT0pfT1haMnVaUDZ0azBiNGtXbU5qdThXVWs2Z2tvN1NsS1RhS05yQ1hUdl9sQU5yeVFETDNOZFhaTGc3V2JuMzJ2U3dHY3dGaXVJX2ppTkNVZzgza1JpaDBuSURGbTNmOG5KY0piMldlaUpFNDJoMU5yQV9kQzNmaW5wMHRwQlNtZjNjQW5YWmxyemh0R1JCMEtHMy16Y2VfU1RDc2dGTWYwRk80eE5SRlNYNDZleVlhdXJOekJVZ2VqbEFBIiwicmNwdCI6W3sia2lkIjoiNTcyM2M5Y2RhNzg3MmFhZCIsImVwayI6ImM3Vnp6TXhkMzM1NWFnaF9RM0F1Mmx5Z0Z2dnZITVRoUjRWY3dhNGZobUUiLCJpdiI6ImxlTlQ2OXJmNFlwRGFyS3AiLCJ3ayI6IklWd21wZHdBaVlrWS1QajFCUUpDU3NLYVRkYnRveTFtQnBEckFIdVpGVE9md1VYQlJHUDhtMXBreWlfai1tSFMifV19.FQWyrHN2kL0MjW4oBMgfoeI2qOn6qtElWfrCR_3P9DnpH1mlt0o-DNVAgfrj7nL4XHfUGPZLrS3lLoH_5URzDA",
+   "expect": "untrusted-signer",
+   "openAs": "deviceEnc",
+   "trust": [
+    "cloudSign"
+   ]
+  },
+  "fire_tampered": {
+   "wire": "E2.eyJ2IjoyLCJraWQiOiIxM2IzNWNlMjQ0OGFkNzU4IiwiaXYiOiJqWmFaMzhrNzBrVnNlMF9yIiwiY3QiOiJoV0RmSVhfUVJoaUhCamk0MnhpVHZaSGNRc1psTXFHVk9pNUFsMERYeUdKRllrQkZURmFnb3VYUkpPV2loekJEaFltVmVwM2c4Rld6ZGJmNHRqZkpncFR2bjBFUWY2NVYyTFpMZHkxc0pqNDZXZUZBcEozWE1reEg5UlNYS0JLTzBHSWFfOUJXNkFSUURCX3A2eld3R1o2WldpWHZ5ZlNfbmRLbFF0b3M0dTNSTVExZWdxX2NSaURkU1RiZWp1dDZZU01QMFRZRi1OTzB2eVVLUS0zWm1mZzlYd2JPaHRRVzRNM05WTGJXZHMtdjJ1c3hXZEw4dEVWZVctb2ZaNm9zUG5FZ2lFVlBvdjRYTnlSMmFFcy00MHdjT2M1TkVfZXczWEVlSGlGa25PaGdUdjlCQmRuQmhSYno0TzhNSnV4T0pVY0wtbXhXeS02ejlIWnhnN285ZmNaVkY3Z3FzbVdhY1hUSnZ3IiwicmNwdCI6W3sia2lkIjoiNTcyM2M5Y2RhNzg3MmFhZCIsImVwayI6IndnU3BGZVRhM0VRRmJPV2V0eFFKQ3RoSXY4R3RMWi1kblRaQVRIaVpsRFkiLCJpdiI6Ikh6Z0hheEtiREsydFhtZEciLCJ3ayI6IjVnYlRrU3VZVzRBSHNHakgxNGNVekc5Q0oyeS1Lc0liRVZCSVJvYzUwNnVJN0VNNkJub1ZXQUgtZC1RZFdhM2wifSx7ImtpZCI6IjVmZDY0MTljMGZmNzUxYTUiLCJlcGsiOiJGaEtuaURfeVUtWEUwQmhrZGd2SDNFWERCYUtsamR3WmNTZ3d2OHpkUkMwIiwiaXYiOiJIazdrdzZjb09oenhVRHBWIiwid2siOiJIRTcyeXZLcU9hYmw3THRJTkpReEJsRWxlOVJvbmVpSWJIX0VrTDl0OU5ERXN3NXVneWFxWnVVb3hOSlQ2MzVsIn1dfQ.RcfvgELVdcXLL0Q2pQky0P-kQDI71ixyoslz-I5H6xvkHOIVpDPEP2iew6hhv0TfCvtWsQn5KqzcNbu_lCp_DA",
+   "expect": "bad-signature",
+   "openAs": "deviceEnc",
+   "trust": [
+    "cloudSign"
+   ]
+  },
+  "fire_not_recipient": {
+   "wire": "E2.eyJ2IjoyLCJraWQiOiIxM2IzNWNlMjQ0OGFkNzU4IiwiaXYiOiJqWmFaMzhrNzBrVnNlMF9yIiwiY3QiOiJoR0RmSVhfUVJoaUhCamk0MnhpVHZaSGNRc1psTXFHVk9pNUFsMERYeUdKRllrQkZURmFnb3VYUkpPV2loekJEaFltVmVwM2c4Rld6ZGJmNHRqZkpncFR2bjBFUWY2NVYyTFpMZHkxc0pqNDZXZUZBcEozWE1reEg5UlNYS0JLTzBHSWFfOUJXNkFSUURCX3A2eld3R1o2WldpWHZ5ZlNfbmRLbFF0b3M0dTNSTVExZWdxX2NSaURkU1RiZWp1dDZZU01QMFRZRi1OTzB2eVVLUS0zWm1mZzlYd2JPaHRRVzRNM05WTGJXZHMtdjJ1c3hXZEw4dEVWZVctb2ZaNm9zUG5FZ2lFVlBvdjRYTnlSMmFFcy00MHdjT2M1TkVfZXczWEVlSGlGa25PaGdUdjlCQmRuQmhSYno0TzhNSnV4T0pVY0wtbXhXeS02ejlIWnhnN285ZmNaVkY3Z3FzbVdhY1hUSnZ3IiwicmNwdCI6W3sia2lkIjoiNTcyM2M5Y2RhNzg3MmFhZCIsImVwayI6IndnU3BGZVRhM0VRRmJPV2V0eFFKQ3RoSXY4R3RMWi1kblRaQVRIaVpsRFkiLCJpdiI6Ikh6Z0hheEtiREsydFhtZEciLCJ3ayI6IjVnYlRrU3VZVzRBSHNHakgxNGNVekc5Q0oyeS1Lc0liRVZCSVJvYzUwNnVJN0VNNkJub1ZXQUgtZC1RZFdhM2wifSx7ImtpZCI6IjVmZDY0MTljMGZmNzUxYTUiLCJlcGsiOiJGaEtuaURfeVUtWEUwQmhrZGd2SDNFWERCYUtsamR3WmNTZ3d2OHpkUkMwIiwiaXYiOiJIazdrdzZjb09oenhVRHBWIiwid2siOiJIRTcyeXZLcU9hYmw3THRJTkpReEJsRWxlOVJvbmVpSWJIX0VrTDl0OU5ERXN3NXVneWFxWnVVb3hOSlQ2MzVsIn1dfQ.RcfvgELVdcXLL0Q2pQky0P-kQDI71ixyoslz-I5H6xvkHOIVpDPEP2iew6hhv0TfCvtWsQn5KqzcNbu_lCp_DA",
+   "expect": "not-recipient",
+   "openAs": "attackerEnc",
+   "trust": [
+    "cloudSign"
+   ]
+  },
+  "rules_by_device": {
+   "wire": "E2.eyJ2IjoyLCJraWQiOiJhZWFiZGQxZmQ1ZWQ5Y2NhIiwiaXYiOiIyZkM5Q2Zhak4zOUVnanduIiwiY3QiOiJTdmczRE54YXVFV0FBVV91eWs0a3AtdjZPOVpZa0FseXFsVFoweGZJZ0s3T0sxRTgzbFZpRWhtRUpGMm9KYjgxR2lGSERKOHhpeEFZN1RReTFpeElxQ2FSTktTYWJVZ0taSkJaeDdQYWg2ZlhZWUZobDA0VlpVVGVlR3JBcTBRYXNtRmF5ZlRzNHk4N0dfSXhaZHJnS0pZSnhXeWZYbWdJNW93eDZJd1NDdDhDNkJqbnYxWHd0M1ZXV21EZXFnIiwicmNwdCI6W3sia2lkIjoiMTExYjEyNWFiMzI2NTk3YSIsImVwayI6Imx5WDVERFp1ZjJwOHd0TURwMFktam4yZC05YTJncDJjd3dORWNuM042RXciLCJpdiI6IjM4RVlWRW53cGhsSTJmb1giLCJ3ayI6IlVkczRxaEJRSmdmQnNET0tfWE9ydUwtYTBSUV9ZQ2NwMVczN2NfcmFxQWx1MXpsaXJFSlc2TXVSM0IyMUk3LXMifSx7ImtpZCI6IjU3MjNjOWNkYTc4NzJhYWQiLCJlcGsiOiJZcEd0amRCVWtaekw0WWRPU09YaHJRMVplVzNROXpJZ2gxdUxtcGluMWdRIiwiaXYiOiJhSl9zRFRuYnFrM2tCZk13Iiwid2siOiI0bFpfQ3I5ZzBmcGdYYUxxUFNrc2F0ZHdYNzNhWXRFV191UTNMQzJZLWJvZ1h1b3VyTElwVnlEcTgxZzRpN1F6In0seyJraWQiOiI1ZmQ2NDE5YzBmZjc1MWE1IiwiZXBrIjoiT3hRSU5wTHg0Y3FhcFk5OFppR19pOUlESW5jeFN3T3IxVzRaTmtNVDVFYyIsIml2IjoidmRQUkVTOEY0OGFBUk1fZiIsIndrIjoiQzh0bFRsMGdnQ0tHVmVvQTBLRmdMdnJILTdtUXc3SEJtT01rVUFELVZJaTNoSHp5Y0lEcXBZOVNhVS11aEFMeSJ9XX0.UQWxqKrohlDwMja2pe_kCqBo5ljJ7dac4N67lDK8XZQm7BhgyEi0fAk3qiUDXCD0emF0LZlgbA-fSLOpUdCwCg",
+   "expect": "ok",
+   "openAs": "cloudEnc",
+   "trust": [
+    "deviceSign"
+   ],
+   "plaintext": {
+    "v": 2,
+    "type": "rules",
+    "id": "aaaaaaaa-0000-0000-0000-000000000001",
+    "ts": 1796900000000,
+    "from": "android",
+    "rules": [],
+    "buttons": []
+   }
+  },
+  "rules_by_attacker": {
+   "wire": "E2.eyJ2IjoyLCJraWQiOiJlNDA0ZTJjMDcxYzM1NTM2IiwiaXYiOiJRNHlfeEhwbVpnNmFWcUhyIiwiY3QiOiJ5bTI5d1B0Qlo0Z2NET3RjZnJhT1BUSFdmcnlxZVNXRE9aRkJWOHk5ZkFzdzdMNUt2X05GTmc2TnNnY1JZaHE0aVg3ekdJTTlZamkyTVktSzFPb2RjTFNaQ2Vrb292T3R6bGJJOFYxbThiVXNnaVBhM1diNDZ3QnR3ZVVlakdoNW5zamVld2hXUnlqTUZrRWE3TGpYV2pfaXRtMXVXS3lQMXRXTFdJVExWQnlQSGUxb3JQcjVzOGFMeHhydk1nIiwicmNwdCI6W3sia2lkIjoiMTExYjEyNWFiMzI2NTk3YSIsImVwayI6IllxWTJkTzZoSVJ6S0dnR25LOTNTUWRFTHRLaXB1M3JpMDd4MFFEZ2lJbFEiLCJpdiI6ImVoRmk4WnBUXzEyQVdJSEIiLCJ3ayI6IkZwaWtDdElIZTNEZGtERlFPV2xYak1mdzNHRmxRektaSktSN1ZENDd4SnNRREVLNDdiLUFSemdDQ1ExYUZXRzYifV19.EiS5A9W9tB4Pu4FjluVMFCmEBxlln9F1bR03bCEhqhR7hXVbBwtFlgXY06VvgYqxBWIMooVFTKBFcIOivN3JBw",
+   "expect": "untrusted-signer",
+   "openAs": "cloudEnc",
+   "trust": [
+    "deviceSign"
+   ]
+  },
+  "register_self_signed": {
+   "wire": "S2.eyJ0eXBlIjoicmVnaXN0ZXIiLCJpZCI6ImJiYmJiYmJiLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMSIsInRzIjoxNzk2OTAwMDAwMDAwLCJzaWduIjoiQlpORjNJakM3YzA5NkFUQlMzMnB5OHpIdnRqQ1FmUjF2RGtBd3liR2dqTSIsImVuYyI6InAta3hKSDRoWjhUc2xjclhVT0JQZDNGMkxyM29FWkdfVHNRN1ZBT19aQmMifQ.XbztDjoodfDdDqhnEHGl1DIhhnHYKmhG1KIb4p5oweK_BK_64SWNG-JKNL9TI0f74UgxFgCo7T6SmYBf_HY-BQ",
+   "expect": "ok"
+  }
+ }
+}
