@@ -1,0 +1,28 @@
+{
+  "name": "ifbbb-web",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "dev": "vite --port 4317",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4317",
+    "test": "vitest run",
+    "icons": "node scripts/gen-icons.mjs"
+  },
+  "dependencies": {
+    "preact": "^10.24.3",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.9.1",
+    "@resvg/resvg-js": "^2.6.2",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11",
+    "vitest": "^2.1.8"
+  }
+}

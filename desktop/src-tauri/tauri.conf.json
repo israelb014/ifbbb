@@ -1,0 +1,66 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ifbbb",
+  "version": "0.0.0",
+  "identifier": "com.ibfix.ifbbb.desktop",
+  "build": {
+    "frontendDist": "../../web/dist",
+    "beforeBuildCommand": "",
+    "beforeDevCommand": ""
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "ifbbb",
+        "width": 1100,
+        "height": 780,
+        "minWidth": 380,
+        "minHeight": 560,
+        "center": true,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "appimage", "deb"],
+    "createUpdaterArtifacts": true,
+    "publisher": "ibfix",
+    "category": "Utility",
+    "shortDescription": "ifbbb — אם זה, אז זה",
+    "longDescription": "ifbbb: personal automations (IFTTT-style) for your phone and the cloud.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
+    "linux": {
+      "deb": {
+        "section": "utils"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDE0QjlBMTI1RTQ2NzlFNzUKUldSMW5tZmtKYUc1RkFzeTJTQ2d1RDNtc1N0TFFYVzFndm9TNjR2dEIvcjBPU0U0TjlyTzNxYUcK",
+      "endpoints": [
+        "https://github.com/israelb014/ifbbb/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}

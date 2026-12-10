@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="he" dir="rtl" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0B0D12" />
+  <meta name="color-scheme" content="dark light" />
+  <title>ifbbb — אם זה, אז זה</title>
+  <meta name="description" content="ifbbb: יישומונים אישיים בסגנון IFTTT — בטלפון, בענן ובמחשב. מוצפן מקצה לקצה." />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  <link rel="stylesheet" href="./style.css" />
+  <script>try { var t = localStorage.getItem('ifbbb.theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./">
+      <svg width="38" height="38" viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8FA6FF"/><stop offset=".55" stop-color="#6C8CFF"/><stop offset="1" stop-color="#3D5CFF"/></linearGradient></defs><rect width="48" height="48" rx="15" fill="url(#g)"/><g transform="translate(6 6.4) scale(1.5)" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="__IF_LOGO_PATH__"/></g></svg>
+      <span>ifbbb</span>
+    </a>
+    <span class="spacer"></span>
+    <a class="pill ghost hide-sm" href="#changelog">מה חדש</a>
+    <a class="pill" href="./app/"><!--icon:globe:18--> פתח בדפדפן</a>
+    <button class="round" id="theme" aria-label="ערכת צבעים"><span class="i-sun"><!--icon:sun:20--></span><span class="i-moon"><!--icon:moon:20--></span></button>
+  </header>
+
+  <main>
+    <section class="hero">
+      <span class="ver" id="ver"><i></i><span>גרסה אחרונה</span></span>
+      <h1>אם זה — <span class="grad">אז זה.</span></h1>
+      <p class="lead">יישומונים אישיים שעושים דברים בשבילך: כשיוצאים מהבית, כשצפוי גשם מחר, שעה לפני הדלקת נרות, כשמחיר יורד. בטלפון, בענן ובמחשב.</p>
+
+      <div class="downloads">
+        <a class="dl primary" href="https://github.com/israelb014/ifbbb/releases/latest/download/ifbbb.apk">
+          <span class="dic"><!--icon:phone:28--></span>
+          <span class="dtx"><b>אנדרואיד</b><small>קובץ APK</small></span>
+          <!--icon:download:22-->
+        </a>
+        <a class="dl" href="https://github.com/israelb014/ifbbb/releases/latest/download/ifbbb-setup.exe">
+          <span class="dic" style="--c:#1FB6D9"><!--icon:device_link:28--></span>
+          <span class="dtx"><b>Windows</b><small>מתקין, מתעדכן לבד</small></span>
+          <!--icon:download:22-->
+        </a>
+        <a class="dl" href="https://github.com/israelb014/ifbbb/releases/latest/download/ifbbb.AppImage">
+          <span class="dic" style="--c:#7BD13B"><!--icon:grid:28--></span>
+          <span class="dtx"><b>Linux</b><small>AppImage, מתעדכן לבד</small></span>
+          <!--icon:download:22-->
+        </a>
+        <a class="dl" href="https://github.com/israelb014/ifbbb/releases/latest/download/ifbbb.deb">
+          <span class="dic" style="--c:#FF8A3D"><!--icon:grid:28--></span>
+          <span class="dtx"><b>Linux</b><small>חבילת deb</small></span>
+          <!--icon:download:22-->
+        </a>
+        <a class="dl web" href="./app/">
+          <span class="dic" style="--c:#A35BFF"><!--icon:globe:28--></span>
+          <span class="dtx"><b>פתח בדפדפן</b><small>בלי התקנה, גם בטלפון</small></span>
+          <!--icon:chevron:22-->
+        </a>
+      </div>
+    </section>
+
+    <section class="features">
+      <div class="card feat">
+        <span class="fic" style="--c:#6C8CFF"><!--icon:zap:26--></span>
+        <h3>טריגרים בטלפון</h3>
+        <p>מיקום, Wi-Fi, Bluetooth, סוללה, התראות, SMS, כפתור במסך הבית — והפעולות קורות מיד.</p>
+      </div>
+      <div class="card feat">
+        <span class="fic" style="--c:#3FA9F5"><!--icon:cloudclock:26--></span>
+        <h3>טריגרים בענן</h3>
+        <p>מזג אוויר, זמני שבת, RSS ויוטיוב, מחירים, משחקים חינם — רצים גם כשהטלפון כבוי.</p>
+      </div>
+      <div class="card feat">
+        <span class="fic" style="--c:#2FD27A"><!--icon:shield:26--></span>
+        <h3>מוצפן מקצה לקצה</h3>
+        <p>כל היישומונים וההיסטוריה מוצפנים במפתח שנמצא רק אצלך (AES-256-GCM). אין חשבון, אין שרת שלנו.</p>
+      </div>
+    </section>
+
+    <section class="two">
+      <div class="card block">
+        <div class="bh"><span class="fic sm" style="--c:#7BD13B"><!--icon:phone:22--></span><h2>התקנה באנדרואיד</h2></div>
+        <ol class="steps">
+          <li><span class="n">1</span><div>הורידו את הקובץ ופתחו אותו מההתראה או מתיקיית ההורדות.</div></li>
+          <li><span class="n">2</span><div>אם מופיעה אזהרה, לחצו על
+            <span class="en">Settings</span></div></li>
+          <li><span class="n">3</span><div>הפעילו את
+            <span class="en">Allow from this source</span></div></li>
+          <li><span class="n">4</span><div>חזרו אחורה ולחצו
+            <span class="en">Install</span></div></li>
+        </ol>
+        <p class="small muted">האפליקציה מתעדכנת מתוך עצמה כשיוצאת גרסה חדשה.</p>
+      </div>
+      <div class="card block">
+        <div class="bh"><span class="fic sm" style="--c:#6C8CFF"><!--icon:device_link:22--></span><h2>חיבור מחשב או דפדפן</h2></div>
+        <ol class="steps">
+          <li><span class="n">1</span><div>באפליקציה בטלפון: הגדרות ← חבר מכשיר.</div></li>
+          <li><span class="n">2</span><div>העתיקו את קוד החיבור (מתחיל ב־IFBBB1).</div></li>
+          <li><span class="n">3</span><div>פתחו את ifbbb במחשב או בדפדפן והדביקו את הקוד.</div></li>
+        </ol>
+        <p class="small muted">מהמחשב אפשר לנהל יישומוני ענן, ללחוץ על כפתורים שמפעילים את הטלפון ולראות היסטוריה בזמן אמת. הקוד נשמר רק במכשיר שלכם.</p>
+      </div>
+    </section>
+
+    <section class="card block" id="changelog">
+      <div class="bh"><span class="fic sm" style="--c:#E8B23A"><!--icon:sparkle:22--></span><h2>מה חדש</h2></div>
+      <div id="releases" class="releases"><div class="skel"></div><div class="skel"></div></div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span>ifbbb</span> · <a href="https://github.com/israelb014/ifbbb">קוד המקור</a> · <a href="https://github.com/israelb014/ifbbb/releases">כל הגרסאות</a>
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>
