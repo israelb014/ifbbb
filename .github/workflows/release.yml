@@ -2,7 +2,7 @@ name: release
 on:
   push:
     branches: [main]
-    paths-ignore: ['cloud/*.enc', 'cloud/keepalive.txt', '**.md']
+    paths-ignore: ['cloud/*.enc', 'cloud/keepalive.txt', '**.md', '.github/workflows/cloud.yml', '.github/workflows/keepalive.yml']
   workflow_dispatch:
 
 concurrency: { group: release, cancel-in-progress: false }
